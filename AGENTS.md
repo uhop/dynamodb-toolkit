@@ -1,6 +1,6 @@
 # AGENTS.md — dynamodb-toolkit (v3)
 
-> `dynamodb-toolkit` is a zero-runtime-dependency, opinionated, ESM-only micro-library for AWS DynamoDB. v3 builds on the AWS JS SDK v3 (`@aws-sdk/client-dynamodb` + `@aws-sdk/lib-dynamodb`). It ships an `Adapter` class with a **declarative schema** (composite `keyFields` + `structuralKey`, `indices`, `typeLabels`/`typeDiscriminator`/`typeField`, `technicalPrefix`, `filterable`, `searchable`, `versionField`, `createdAtField`, `relationships`, `descriptorKey`), expression builders, batch + transaction helpers with cancellation-reason introspection, resumable mass operations with cascade primitives, optimistic concurrency + scope-freeze, symmetric marshallers, a framework-agnostic REST core, a `node:http` handler, framework adapters (Express / Koa / Fetch / AWS Lambda) as subpath exports, and table-provisioning helpers + CLI.
+> `dynamodb-toolkit` is a zero-runtime-dependency, ESM-only micro-library for AWS DynamoDB. v3 builds on the AWS JS SDK v3 (`@aws-sdk/client-dynamodb` + `@aws-sdk/lib-dynamodb`). It ships an `Adapter` class with a **declarative schema** (composite `keyFields` + `structuralKey`, `indices`, `typeLabels`/`typeDiscriminator`/`typeField`, `technicalPrefix`, `filterable`, `searchable`, `versionField`, `createdAtField`, `relationships`, `descriptorKey`), expression builders, batch + transaction helpers with cancellation-reason introspection, resumable mass operations with cascade primitives, optimistic concurrency + scope-freeze, symmetric marshallers, a framework-agnostic REST core, a `node:http` handler, framework adapters (Express / Koa / Fetch / AWS Lambda) as subpath exports, and table-provisioning helpers + CLI.
 
 For published API docs see the [wiki](https://github.com/uhop/dynamodb-toolkit/wiki). For the v3 design rationale and rejected alternatives see `dev-docs/v3-design.md` (and `dev-docs/hierarchical-use-case.md` + `dev-docs/plan-3.7.0.md` for the 3.2→3.7 design-cleanup round).
 
@@ -97,34 +97,34 @@ dynamodb-toolkit/
 └── wiki/                            # Published wiki — git submodule
 ```
 
-The published tarball ships **`src/`, `bin/`, `README.md`, `LICENSE`, `llms.txt`, `llms-full.txt`, `package.json`**. Tests, AI rule files, dev-docs, examples, and wiki stay out (verify via `npm pack --dry-run`).
+The published tarball ships **`src/`, `bin/`, `README.md`, `LICENSE`, `llms.txt`, `llms-full.txt`, `package.json`**. Tests, AI rule files, dev-docs, examples, and wiki stay out (verify with `npm pack --dry-run`).
 
 ## Code style
 
 - **ESM only** — `import` / `export`, `"type": "module"` in `package.json`. No CommonJS, no transpiler.
-- **`.js` + hand-written `.d.ts` sidecars** — not true TypeScript. Both files live next to each other (`foo.js` ↔ `foo.d.ts`). The `.d.ts` is the sole source of types and docs; every `.js` opens with `// @ts-self-types="./foo.d.ts"` so IDE hover and importers defer to the sidecar. `.js` files carry no JSDoc except the load-bearing inline `/** @type */` / `/** @returns */` annotations the implementation needs to type-check.
+- **`.js` + hand-written `.d.ts` sidecars** — not true TypeScript. Both files live next to each other (`foo.js` ↔ `foo.d.ts`). The `.d.ts` is the sole source of types and docs; every `.js` opens with `// @ts-self-types="./foo.d.ts"`. `.js` files carry no JSDoc except the inline `/** @type */` / `/** @returns */` annotations the implementation needs to type-check.
 - **Node 20+** target. Also runs on the latest Bun and Deno.
-- **No `node:*` runtime imports in `src/`.** Type-only `import type {...} from 'node:http'` in `.d.ts` is fine; runtime code stays portable. (`tests/` and `bin/` may use `node:*` freely.)
+- **No `node:*` runtime imports in `src/`.** Type-only `import type {...} from 'node:http'` in `.d.ts` is fine. `tests/` and `bin/` may use `node:*`.
 - **No `any` in `.d.ts`.** Use proper shapes or `unknown`.
-- **Arrow functions + FP style preferred** for standalone helpers; classes only when long-lived state earns one (`Adapter`, `Raw`, error classes).
+- **Arrow functions + FP style preferred** for standalone helpers; classes only for long-lived state (`Adapter`, `Raw`, error classes).
 - **Prettier** enforces formatting (`.prettierrc`). Run `npm run lint:fix` before commits.
-- **No narrating comments.** Comments are short _why_-markers only — a non-trivial decision or constraint, an algorithm reference, or required JSDoc. Never narrate _what_ the code does; the bar is _why_, never _what_.
+- **No narrating comments.** Comment only the _why_ (a non-trivial decision or constraint, an algorithm reference, required JSDoc), as a short marker. Never narrate _what_ the code does.
 - **Two tsconfig files:** `tsconfig.json` strict (for `.d.ts` sidecars), `tsconfig.check.json` lenient + `checkJs` (catches unused vars / undeclared refs in `.js`).
-- **Pre-increment when the value is discarded** (`++i` / `--i` not `i++` / `i--`). Cross-project style rule.
-- **GIGO, no runtime arg-shape validation.** TS is the contract; JS fails naturally when violated. Don't add `typeof x !== 'function'` guards for TS-typed arguments.
+- **Pre-increment when the value is discarded** (`++i` / `--i` not `i++` / `i--`).
+- **GIGO, no runtime arg-shape validation.** The TS types are the contract: don't add `typeof x !== 'function'` guards for TS-typed arguments.
 
 ## Architecture
 
 → See [ARCHITECTURE.md](./ARCHITECTURE.md) for the standalone architecture reference (module map, write/read-path invariants, layout).
 
-`Adapter` is the composition root over orthogonal modules. It owns long-lived state (client, table, declarative schema, hooks) but delegates real work to the sub-exports.
+`Adapter` is the composition root over orthogonal modules. It owns long-lived state (client, table, declarative schema, hooks) and delegates the work to the sub-exports.
 
 ### Declarative schema (3.2–3.7)
 
 Beyond `{client, table, keyFields}`, an Adapter declaration can include:
 
 - **Composite keys** — `keyFields: [{name, type, width?}, ...]` + `structuralKey: {name, separator?}`. Built-in `prepare` composes the joined sort-key attribute; built-in `prepareKey` composes it on the read path. `width` is required on `{type: 'number'}` components in a composite (zero-padding preserves lexicographic order).
-- **Indices** — `indices: {<name>: {type: 'gsi'|'lsi', pk?, sk?, projection?, sparse?, indirect?}}`. Supersedes the legacy `indirectIndices` shorthand (which is still accepted and normalised into the same shape). `sparse: true` declares sparse-by-absence (the built-in prepare drops an `undefined` or `null` index key on full writes; the `{onlyWhen}` form is retracted); `indirect: true` triggers the toolkit's second-hop `BatchGetItem` pattern on keys-only GSIs.
+- **Indices** — `indices: {<name>: {type: 'gsi'|'lsi', pk?, sk?, projection?, sparse?, indirect?}}`. The legacy `indirectIndices` shorthand is still accepted and normalised into this shape. `sparse: true` declares sparse-by-absence (the built-in prepare drops an `undefined` or `null` index key on full writes; the `{onlyWhen}` form is retracted); `indirect: true` triggers the second-hop `BatchGetItem` pattern on keys-only GSIs.
 - **Type tags** — `typeLabels: [...]`, `typeDiscriminator: 'kind'`, `typeField: 'kind'`. `adapter.typeOf(item)` resolves via discriminator → depth-based label → depth number. `typeField` + built-in prepare auto-stamps `typeOf(item)` on every full write.
 - **Technical prefix** — `technicalPrefix: '_'`. Built-in `prepare` rejects user items that intrude into the prefixed namespace; built-in `revive` strips prefixed fields (except `versionField` / `createdAtField` which round-trip).
 - **Filterable allowlist** — `filterable: {<field>: [...ops]}` or `{<field>: {ops, type}}`. `adapter.applyFilter(params, clauses)` compiles parsed `<op>-<field>=<value>` URL clauses, auto-promoting index-compatible clauses (`eq` on pk; `eq`/`beg`/`btw`/`lt`/`le`/`gt`/`ge` on sk) to `KeyConditionExpression`.
@@ -134,12 +134,12 @@ Beyond `{client, table, keyFields}`, an Adapter declaration can include:
 - **Cascade** — `relationships: {structural: true}` gates `deleteAllUnder` / `cloneAllUnder[By]` / `moveAllUnder[By]`. Leaf-first / root-first / two-phase-idempotent pagination via shared mass-op envelope.
 - **Descriptor record** — `descriptorKey: '__adapter__'`. Provisioning writes a JSON snapshot of the declaration at this reserved row; `verifyTable` diffs it for drift that `DescribeTable` can't see. Auto-filtered from list ops.
 
-Every declarative option is opt-in and additive. An Adapter with none of them behaves exactly like the pre-3.2 line (single pk, identity hooks, no built-in steps).
+Every declarative option is opt-in and additive. An Adapter with none of them has a single pk, identity hooks, and no built-in steps.
 
 ### Modules
 
 - `expressions/` — `UpdateExpression` / `ProjectionExpression` / `FilterExpression` / `ConditionExpression` / `KeyConditionExpression`. Each builder allocates per-prefix counter-based aliases (`#upk`/`:upv`, `#kc`/`:kcv`, `#cd`/`:cdv`, `#sr`/`:flt`, `:fbe`, `#pj`, `#ff`/`:ffv`) through the shared internal `allocator.js` (`makeAllocator`; `buildSearch` keeps its index-based variant) so composing builders on the same `params` is collision-safe.
-- `batch/` — chunked `BatchWriteItem` (25/call), single `TransactWriteItems` (100/call), `BatchGetItem` (100/call), `TransactGetItems`. `explainTransactionCancellation` maps `CancellationReasons` back to input descriptors for debugging. `backoff(from=50, to=20_000, finite?)` — AWS "stop around one minute" default; `RetryOptions` overrides per call (`{options: {retry}}` sentinel), per mass helper (trailing arg), or per Adapter (`retry` option).
+- `batch/` — chunked `BatchWriteItem` (25/call), single `TransactWriteItems` (100/call), `BatchGetItem` (100/call), `TransactGetItems`. `explainTransactionCancellation` maps `CancellationReasons` back to input descriptors for debugging. `backoff(from=50, to=20_000, finite?)` is the default; `RetryOptions` overrides it per call (`{options: {retry}}` sentinel), per mass helper (trailing arg), or per Adapter (`retry` option).
 - `mass/` — paginated reads (offset `paginateList`, cursor `cursorList` — native `LastEvaluatedKey`), bulk-individual reads/writes/deletes (caller-supplied-set), list-op reads/writes/deletes (DB-produces-set). Resumable list-op variants return `MassOpResult` with `{processed, skipped, failed, conflicts, cursor?}`; cursor envelope versioned (`v: 1`). Category-driven naming: "List" in a helper name means DB-produces-set; bulk-individual helpers drop "List".
 - `paths/` — nested-path get/set/delete/patch on plain JS objects. Prototype-safe (rejects `__proto__` / `constructor` / `prototype` segments).
 - `rest-core/` — REST primitives (parsers + builders + policy). DoS-gated: `parsePaging.maxOffset` (100k default), `parseFields/Names.maxItems` (1000), `parseSearch.maxLength` (1024), `parseCursor` boundary validation, `validateWriteBody` for `{...body, ...key}` safety, null-prototype accumulators throughout, `confirmMassDelete` unscoped-delete guard. `parseFilter` (Option W): `?<op>-<field>=<value>`; ops `eq ne lt le gt ge in btw beg ct ex nx`; multi-value ops use first-char delimiter. `parseMassOptions` (`?max-items` / `?resume`) + `buildMassResult` carry resumable mass ops on the wire.
@@ -155,12 +155,12 @@ Each module is independently importable via the `exports` map; consumers can use
 
 - **Every single-op write funnels through `dispatchWrite(client, batch, checks)`** (`src/adapter/transaction-upgrade.js`). Build descriptor → `hooks.checkConsistency(batch)` → `null` means single-Command fast path; any array (even `[]`) upgrades to `TransactWriteItems` with the main op plus the returned descriptors. Combined count > `TRANSACTION_LIMIT` (100) → `TransactionLimitExceededError`.
 - **Every `make*` builder returns a discriminated `BatchDescriptor`** — `{action: 'get'|'check'|'put'|'patch'|'delete', params}` (plus `adapter` on `makeGet`). Compose with `applyTransaction` / `applyBatch` / `getBatch` / `getTransaction`.
-- **Built-in prepare/revive/prepareKey steps** run before user hooks when the relevant declarative options are set — see the Declarative schema section above.
+- **Built-in prepare/revive/prepareKey steps** run before user hooks when the relevant declarative options are set (§ Declarative schema).
 
 ### Read-path invariants
 
 - **Indirect indices** (`indices[*].indirect: true` on a keys-only GSI) — reads Query the GSI for base-table keys, then `BatchGetItem` the base table with the caller's `fields` projection. Per-call opt-out via `{ignoreIndirection: true}`.
-- **`adapter.buildKey(values, {self?, partial?}?, params?)`** — ergonomic `KeyConditionExpression` builder for hierarchical queries. Default children-only; `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Composite `keyFields` + `structuralKey` required for `{self}` / `{partial}`. `{indexName}` reserved for future declarative-GSI surface (throws today).
+- **`adapter.buildKey(values, {self?, partial?}?, params?)`** — `KeyConditionExpression` builder for hierarchical queries. Default children-only; `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Composite `keyFields` + `structuralKey` required for `{self}` / `{partial}`. `{indexName}` is reserved and throws.
 - **`Raw<T>`** is the bypass marker. On writes a `Raw<T>` skips built-in prepare + user `prepare` + `validateItem`. On reads with `{reviveItems: false}`, results come back wrapped in `Raw<T>`.
 
 ### Errors
@@ -203,11 +203,11 @@ Pass via the constructor `options.hooks` or override the corresponding methods o
 ## Testing posture
 
 - **Unit + integration (`npm test`)** uses tape-six with `node:test`'s `mock` API on `DynamoDBDocumentClient.prototype.send`. No Docker required. Covers expression builders, paths, batch/mass logic, Adapter CRUD via mocks.
-- **End-to-end (`npm run test:e2e`)** spawns `amazon/dynamodb-local` via Docker, creates a randomly-suffixed table, exercises the full Adapter + REST handler + cascade primitives + provisioning against the real engine, then tears down. Skips gracefully when Docker is unavailable. The script bakes in `TAPE6_WORKER_START_TIMEOUT=60000` to allow Docker startup.
-- **Cross-runtime parity (`npm run test:bun` / `:deno`)** — same `.js` / `.mjs` suite, excludes `.cjs` smoke tests (CommonJS-from-ESM-sibling semantics differ by runtime). Node's count exceeds Bun/Deno by the `.cjs` test delta — expected.
+- **End-to-end (`npm run test:e2e`)** spawns `amazon/dynamodb-local` via Docker, creates a randomly-suffixed table, exercises the full Adapter + REST handler + cascade primitives + provisioning against the real engine, then tears down. Skips when Docker is unavailable. The script sets `TAPE6_WORKER_START_TIMEOUT=60000` for Docker's startup.
+- **Cross-runtime parity (`npm run test:bun` / `:deno`)** — same `.js` / `.mjs` suite, excludes `.cjs` smoke tests (CommonJS-from-ESM-sibling semantics differ by runtime). Node's test count exceeds Bun's and Deno's by the `.cjs` tests; that is expected.
 - **Typed smoke test (`npm run ts-test`)** runs `tests/test-*.*ts` via tape-six's native `.ts` support (Node 22+ or Bun/Deno). Verifies consumer-facing typings still compile and execute against the published `.d.ts` sidecars.
-- **No third-party HTTP testing libs.** REST e2e uses `tests/helpers/withServer.js` (a 20-line `node:http` lifecycle helper) plus the built-in `fetch`.
-- **`t.throws` second arg must be a plain string.** `tape-six` reporter crashes on regex / constructor.
+- **No third-party HTTP testing libs.** REST e2e uses `tests/helpers/withServer.js` (a `node:http` lifecycle helper) plus the built-in `fetch`.
+- **`t.throws` second arg must be a plain string.** The `tape-six` reporter crashes on a regex or a constructor.
 
 ## When reading the codebase
 
