@@ -1072,17 +1072,13 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * `swapPrefix(fromExample, toExample)`; pass `options.mapFn` to
    * compose additional transforms on non-key fields.
    *
-   * `options.kind` selects the source scope shape: defaults to
-   * `'children'` (subtree rename), set `'exact'` for a leaf. Resumable
+   * The source scope is every descendant of `fromExample` (`buildKey`'s
+   * default); for one row, use {@link Adapter.move}. Resumable
    * via `options.maxItems` + `options.resumeToken`. With `versionField`,
    * each source delete conditions on the version read; a mismatch removes
    * the copy and buckets the source key into `conflicts`.
    */
-  rename(
-    fromExample: Partial<TItem>,
-    toExample: Partial<TItem>,
-    options?: MassOptions & {mapFn?: (item: TItem) => TItem; kind?: 'exact' | 'children'}
-  ): Promise<MassOpResult>;
+  rename(fromExample: Partial<TItem>, toExample: Partial<TItem>, options?: MassOptions & {mapFn?: (item: TItem) => TItem}): Promise<MassOpResult>;
   /**
    * Subtree clone-with-overwrite macro: delete each item at the
    * destination (idempotent — absent is fine), then put the new
@@ -1096,14 +1092,10 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * Crash mid-phase on the delete is safe (dst was destined for
    * destruction anyway); crash mid-phase on the put leaves dst empty
-   * but a resume writes it. `options.kind` selects scope shape;
-   * resumable via `options.maxItems` + `options.resumeToken`.
+   * but a resume writes it. The source scope is every descendant of
+   * `fromExample`; resumable via `options.maxItems` + `options.resumeToken`.
    */
-  cloneWithOverwrite(
-    fromExample: Partial<TItem>,
-    toExample: Partial<TItem>,
-    options?: MassOptions & {mapFn?: (item: TItem) => TItem; kind?: 'exact' | 'children'}
-  ): Promise<MassOpResult>;
+  cloneWithOverwrite(fromExample: Partial<TItem>, toExample: Partial<TItem>, options?: MassOptions & {mapFn?: (item: TItem) => TItem}): Promise<MassOpResult>;
 
   /**
    * Cascade subtree delete: delete the self node at `srcKey` and every
