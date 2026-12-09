@@ -1063,9 +1063,10 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
   /**
    * Subtree rename macro: put every item from the `fromExample` scope
    * to the `toExample` scope, then delete the source. Constructive
-   * before destructive — crash mid-phase leaves the source intact,
-   * resume completes the delete; crash mid-item's put is safely
-   * reattempted (CCF on already-written item → `skipped`).
+   * before destructive — crash mid-phase leaves the source intact. When
+   * the put is refused, a destination equal to the copy (a resumed run's
+   * own) goes on to the delete; any other destination lands in `failed`
+   * with reason `ConditionalCheckFailed`, and the source stays.
    *
    * Non-transactional. The destination key is derived per-item via
    * `swapPrefix(fromExample, toExample)`; pass `options.mapFn` to
@@ -1073,8 +1074,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * `options.kind` selects the source scope shape: defaults to
    * `'children'` (subtree rename), set `'exact'` for a leaf. Resumable
-   * via `options.maxItems` + `options.resumeToken`. Put-collisions
-   * (destination already exists) bucket into `skipped`. With `versionField`,
+   * via `options.maxItems` + `options.resumeToken`. With `versionField`,
    * each source delete conditions on the version read; a mismatch removes
    * the copy and buckets the source key into `conflicts`.
    */

@@ -1389,9 +1389,10 @@ export class Adapter {
   // For single-record moves, use `adapter.move()`.
   //
   // rename:             put-if-not-exists (dst) → delete (src)
-  //                     constructive before destructive; re-runs are
-  //                     safe because ifNotExists rejects the put on a
-  //                     completed item, and the delete is idempotent.
+  //                     constructive before destructive; a refused put
+  //                     whose destination equals the copy (a re-run's
+  //                     own) goes on to the delete, any other destination
+  //                     lands in `failed`.
   //
   // cloneWithOverwrite: delete (dst) → put (dst)
   //                     destructive before constructive; source stays.
@@ -1503,6 +1504,22 @@ export class Adapter {
     return data.Item;
   }
 
+  // A move's copy: put unless the destination exists. A destination equal to
+  // the copy (a resumed run's own) counts as written; any other is a
+  // duplicate for the caller to resolve. Returns the failure, or null.
+  /** @returns {Promise<import('../mass/index.js').MassOpFailure | null>} */
+  async _putMoveCopy(srcKey, copy) {
+    try {
+      await this.client.send(new PutCommand(this._checkExistence({TableName: this.table, Item: copy}, true)));
+      return null;
+    } catch (err) {
+      if (!isConditionFailure(err)) return {key: srcKey, reason: classifyMassOpError(err), details: err?.message, sdkError: err};
+      const data = await this.client.send(new GetCommand({TableName: this.table, Key: this._restrictKey(copy), ConsistentRead: true}));
+      if (deepEqual(data.Item, copy)) return null;
+      return {key: srcKey, reason: classifyMassOpError(err), details: 'the destination holds a different row', sdkError: err};
+    }
+  }
+
   // A move's source delete, conditioned on the version the move read so a
   // concurrent update isn't deleted with the row. Unconditioned without one.
   _deleteAtVersion(key, item) {
@@ -1595,18 +1612,8 @@ export class Adapter {
     const srcDbKey = this._restrictKey(rawItem);
 
     // Phase 1: put dst ifNotExists (rename's constructive-before-destructive).
-    try {
-      const putParams = this._checkExistence({TableName: this.table, Item: prepared}, true);
-      await this.client.send(new PutCommand(putParams));
-    } catch (err) {
-      if (isConditionFailure(err)) return {processed: 0, skipped: 1, failed: [], conflicts: []};
-      return {
-        processed: 0,
-        skipped: 0,
-        failed: [{key: srcDbKey, reason: classifyMassOpError(err), details: err?.message, sdkError: err}],
-        conflicts: []
-      };
-    }
+    const failure = await this._putMoveCopy(srcDbKey, prepared);
+    if (failure) return {processed: 0, skipped: 0, failed: [failure], conflicts: []};
 
     // Phase 2: delete src. Partial failure leaves a duplicate — bucket as
     // failed so the caller knows to clean up.
@@ -1725,15 +1732,9 @@ export class Adapter {
         }
         const prepared = this._prepareItem(mapped);
 
-        try {
-          const putParams = this._checkExistence({TableName: this.table, Item: prepared}, true);
-          await this.client.send(new PutCommand(putParams));
-        } catch (err) {
-          if (isConditionFailure(err)) {
-            ++skipped;
-            continue;
-          }
-          failed.push({key: srcKey, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
+        const failure = await this._putMoveCopy(srcKey, prepared);
+        if (failure) {
+          failed.push(failure);
           continue;
         }
 

@@ -198,7 +198,7 @@ Methods:
 - `moveByKeys(keys, mapFn, options?)` → `{processed}` (sum of put + delete = ~2× item count on success)
 - `moveListByParams(params, mapFn, options?)` → `MassOpResult`
 - `editListByParams(params, mapFn, options?)` → `MassOpResult` — per-item read → diff → UpdateItem. Unchanged items → `skipped`; `mapFn` returning falsy → `skipped`; items that vanish mid-scan → `skipped` (via CCF on the existence guard). Key-touching diffs → `failed` (or auto-promote to move with `allowKeyChange`).
-- `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename, constructive-before-destructive. Put at destination then delete at source. `options.kind` ∈ `'exact' \| 'children'` (default `'children'`). Crashes mid-phase leave source intact; resume completes delete. Put collisions → `skipped`. `options.mapFn` composes after the `swapPrefix(fromExample, toExample)` mapping. Non-transactional — caller's job to coordinate reads during the rename window.
+- `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename, constructive-before-destructive. Put at destination then delete at source. `options.kind` ∈ `'exact' \| 'children'` (default `'children'`). Crashes mid-phase leave source intact. A refused put whose destination equals the copy (a resumed run's own) goes on to the delete; any other destination → `failed` (`ConditionalCheckFailed`), source kept. `options.mapFn` composes after the `swapPrefix(fromExample, toExample)` mapping. Non-transactional — caller's job to coordinate reads during the rename window.
 - `cloneWithOverwrite(fromExample, toExample, options?)` → `MassOpResult` — subtree clone, destructive-before-constructive. Delete at destination then put. Source remains intact. Caller asserts destination is disposable.
 
 **Cursor semantics:** `cursor` is present iff the op stopped early (`maxItems` reached). Resumption is page-boundary, so the cursor is safe across versions within the same workstream. Cursor is base64-url JSON — opaque to callers; `decodeCursor` is a debug helper, not a stable public API.
@@ -213,7 +213,7 @@ Gated by `relationships.structural` on the adapter. Throws `CascadeNotDeclared` 
 
 - `deleteAllUnder(srcKey, options?)` → `MassOpResult` — leaf-first. Delete every descendant of `srcKey` via `deleteListByParams(buildKey(srcKey))`, then the self node. Self-delete runs only when descendants pagination completes (no intermediate cursor).
 - `cloneAllUnder(srcKey, dstKey, options?)` / `cloneAllUnderBy(srcKey, mapFn, options?)` — root-first. Copy self + descendants. The prefix-swap variant uses `swapPrefix(srcKey, dstKey)` + `options.mapFn` composition; the `-By` variant delegates destination choice to `mapFn`. Source untouched.
-- `moveAllUnder(srcKey, dstKey, options?)` / `moveAllUnderBy(srcKey, mapFn, options?)` — leaf-first, two-phase idempotent (shared `_subtreeRename` with `rename`).
+- `moveAllUnder(srcKey, dstKey, options?)` / `moveAllUnderBy(srcKey, mapFn, options?)` — leaf-first, two-phase idempotent (shared `_subtreeRename` with `rename`, including its refused-put rule).
 
 All cascade primitives honour `options.maxItems` / `options.resumeToken`. The self-node phase runs only on the first invocation (cloneAll/moveAll root-first) or the final invocation (deleteAll leaf-first).
 

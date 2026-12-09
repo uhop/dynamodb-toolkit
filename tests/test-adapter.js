@@ -1350,25 +1350,56 @@ test('rename: put-then-delete per item; source scope becomes empty, destination 
   t.matchString(puts[0].input.ConditionExpression, /attribute_not_exists/);
 });
 
-test('rename: destination already exists → CCF on put → skipped, source untouched', async t => {
+test('rename: a different row at the destination → failed, source untouched', async t => {
   const sent = [];
   const {adapter} = makeHierarchicalAdapter(async cmd => {
     sent.push(cmd);
     const n = cmd.constructor.name;
     if (n === 'QueryCommand' || n === 'ScanCommand') {
-      return {Items: [{state: 'TX', rentalName: 'Dallas', _sk: 'TX|Dallas'}]};
+      return {Items: [{state: 'TX', rentalName: 'Dallas', _sk: 'TX|Dallas', hp: 1}]};
     }
     if (n === 'PutCommand') {
       const err = new Error('dst exists');
       err.name = 'ConditionalCheckFailedException';
       throw err;
     }
+    if (n === 'GetCommand') return {Item: {state: 'FL', rentalName: 'Dallas', _sk: 'FL|Dallas', hp: 99}};
     return {};
   });
   const r = await adapter.rename({state: 'TX'}, {state: 'FL'});
   t.equal(r.processed, 0);
-  t.equal(r.skipped, 1);
+  t.equal(r.skipped, 0);
+  t.equal(r.failed.length, 1);
+  t.equal(r.failed[0].reason, 'ConditionalCheckFailed');
+  t.deepEqual(r.failed[0].key, {state: 'TX', _sk: 'TX|Dallas'}, 'reported under the source key');
   t.equal(sent.filter(c => c.constructor.name === 'DeleteCommand').length, 0, 'no delete when put refused');
+});
+
+test('rename: a resumed run finds its own copy at the destination and deletes the source', async t => {
+  const sent = [];
+  const {adapter} = makeHierarchicalAdapter(async cmd => {
+    sent.push(cmd);
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') {
+      return {Items: [{state: 'TX', rentalName: 'Dallas', _sk: 'TX|Dallas', hp: 1}]};
+    }
+    if (n === 'PutCommand') {
+      const err = new Error('dst exists');
+      err.name = 'ConditionalCheckFailedException';
+      throw err;
+    }
+    if (n === 'GetCommand') return {Item: {state: 'FL', rentalName: 'Dallas', _sk: 'FL|Dallas', hp: 1}};
+    return {};
+  });
+  const r = await adapter.rename({state: 'TX'}, {state: 'FL'});
+  t.equal(r.processed, 1);
+  t.equal(r.failed.length, 0);
+  const get = sent.find(c => c.constructor.name === 'GetCommand');
+  t.deepEqual(get.input.Key, {state: 'FL', _sk: 'FL|Dallas'}, 'reads the destination');
+  t.equal(get.input.ConsistentRead, true, 'strongly consistent');
+  const deletes = sent.filter(c => c.constructor.name === 'DeleteCommand');
+  t.equal(deletes.length, 1);
+  t.deepEqual(deletes[0].input.Key, {state: 'TX', _sk: 'TX|Dallas'}, 'the source is deleted');
 });
 
 test('rename: options.mapFn composes with swapPrefix', async t => {
@@ -2101,6 +2132,45 @@ test('moveAllUnder: a failed undo of the copy is reported as failed beside the c
   t.equal(r.conflicts.length, 1);
   t.equal(r.failed.length, 1);
   t.deepEqual(r.failed[0].key, {state: 'TX', _sk: 'TX|Dallas'}, 'the copy left behind');
+});
+
+test('moveAllUnder: a resumed self move finds its own copy and deletes the source', async t => {
+  const deletes = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') return {Items: []};
+    if (n === 'GetCommand' && cmd.input.Key._sk === 'TX|Austin') return {Item: {state: 'TX', city: 'Austin', _sk: 'TX|Austin', _version: 3}};
+    if (n === 'GetCommand') return {Item: {state: 'TX', city: 'Dallas', _sk: 'TX|Dallas', _version: 3}};
+    if (n === 'PutCommand') throw conditionFailure();
+    if (n === 'DeleteCommand') deletes.push(cmd.input);
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.processed, 1);
+  t.equal(r.failed.length, 0);
+  t.deepEqual(
+    deletes.map(d => [d.Key._sk, versionOf(d)]),
+    [['TX|Austin', 3]]
+  );
+});
+
+test('moveAllUnder: a different row at the self destination → failed, source kept', async t => {
+  const deletes = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') return {Items: []};
+    if (n === 'GetCommand' && cmd.input.Key._sk === 'TX|Austin') return {Item: {state: 'TX', city: 'Austin', _sk: 'TX|Austin', _version: 1}};
+    if (n === 'GetCommand') return {Item: {state: 'TX', city: 'Dallas', _sk: 'TX|Dallas', _version: 1, owner: 'someone else'}};
+    if (n === 'PutCommand') throw conditionFailure();
+    if (n === 'DeleteCommand') deletes.push(cmd.input);
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.processed, 0);
+  t.equal(r.skipped, 0);
+  t.equal(r.failed.length, 1);
+  t.equal(r.failed[0].reason, 'ConditionalCheckFailed');
+  t.equal(deletes.length, 0, 'same version, different content: the source stays');
 });
 
 test('moveAllUnder: a row with no version moves with an unconditioned delete', async t => {
