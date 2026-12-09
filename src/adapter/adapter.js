@@ -38,6 +38,8 @@ import {
 
 const MOVE_CHUNK = 12;
 
+const withConsistentRead = (params, options) => (options?.consistent ? {...params, ConsistentRead: true} : params);
+
 // AWS SDK CCF ("ConditionalCheckFailedException") is the signal for
 // ifNotExists / ifExists. Detected by .name because the DocumentClient
 // exposes the error class identity differently across versions /
@@ -1725,7 +1727,7 @@ export class Adapter {
   // --- reads ---
 
   async getByKey(key, fields, options) {
-    const params = options?.params;
+    const params = withConsistentRead(options?.params, options);
     const isIndirect = this._isIndirect(params, options);
     const activeFields = isIndirect ? this.primaryKeyAttrs : fields;
     const batch = await this.makeGet(key, activeFields, params);
@@ -1745,7 +1747,7 @@ export class Adapter {
   }
 
   async getByKeys(keys, fields, options) {
-    const params = options?.params;
+    const params = withConsistentRead(options?.params, options);
     const isIndirect = this._isIndirect(params, options);
     const activeFields = isIndirect ? this.primaryKeyAttrs : fields;
 
@@ -1847,6 +1849,7 @@ export class Adapter {
   }
 
   async getListByParams(params, options) {
+    params = withConsistentRead(params, options);
     const {activeParams, isIndirect} = this._prepareListParams(params, options);
     const needTotal = options?.needTotal !== false;
     const result = await paginateList(this.client, activeParams, options, needTotal);
@@ -1861,6 +1864,7 @@ export class Adapter {
   }
 
   async getPageByParams(params, options) {
+    params = withConsistentRead(params, options);
     const {activeParams, isIndirect} = this._prepareListParams(params, options);
     const result = await cursorList(this.client, activeParams, options);
     return this._finishList(result, params, options, isIndirect);
@@ -2124,9 +2128,8 @@ export class Adapter {
     }
 
     let p = this.hooks.prepareListInput(example || {}, resolvedIndex);
-    p = this._cloneParams(p);
+    p = withConsistentRead(this._cloneParams(p), options);
     if (resolvedIndex) p.IndexName = resolvedIndex;
-    if (options?.consistent) p.ConsistentRead = true;
     if (options?.descending) p.ScanIndexForward = false;
     // Project either the caller's `keysOnly` shortcut or explicit fields.
     // `options.keysOnly: true` takes precedence — "I just want identities"

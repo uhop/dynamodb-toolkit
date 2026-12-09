@@ -249,6 +249,15 @@ export const runRestContract = (label, withClient) => {
     });
   });
 
+  test(`${label}: GET /-by-keys?consistent — passed to getByKeys`, async t => {
+    const adapter = makeMockAdapter();
+    await withClient(adapter, async call => {
+      await call('/-by-keys?keys=earth&consistent=yes');
+      t.equal(adapter.calls[0].fn, 'getByKeys');
+      t.equal(adapter.calls[0].opts.consistent, true);
+    });
+  });
+
   test(`${label}: PUT /-clone-by-keys + /-move-by-keys — aliases dispatch`, async t => {
     const adapter = makeMockAdapter();
     await withClient(adapter, async call => {
@@ -329,6 +338,16 @@ export const runRestContract = (label, withClient) => {
       t.equal(res.status, 200);
       t.deepEqual(body, {name: 'earth', v: 1});
       t.deepEqual(adapter.calls[0].key, {name: 'earth'});
+    });
+  });
+
+  test(`${label}: GET /:key?consistent — passed to getByKey`, async t => {
+    const adapter = makeMockAdapter();
+    await withClient(adapter, async call => {
+      await call('/earth?consistent=true');
+      await call('/earth');
+      t.equal(adapter.calls[0].opts.consistent, true);
+      t.equal(adapter.calls[1].opts.consistent, false);
     });
   });
 

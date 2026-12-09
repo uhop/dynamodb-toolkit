@@ -826,6 +826,42 @@ test('createHandler: no wildcard → fields pass through', async t => {
   t.deepEqual(capturedOpts.fields, ['a', 'b']);
 });
 
+// --- ?consistent= reaches the DynamoDB read ---
+
+const handleWithRecordedReads = async (url, reply) => {
+  const sent = [];
+  const adapter = new Adapter({
+    client: makeMockClient(async cmd => {
+      sent.push(cmd);
+      return reply;
+    }),
+    table: 'T',
+    keyFields: ['name']
+  });
+  const res = makeFakeRes();
+  const p = createHandler(adapter)(makeFakeReq('GET', url), res);
+  await waitForResponse(res);
+  await p;
+  return {sent, res};
+};
+
+test('createHandler: GET /:key?consistent=true sends a strongly consistent GetItem', async t => {
+  const {sent, res} = await handleWithRecordedReads('/Hoth?consistent=true', {Item: {name: 'Hoth'}});
+  t.equal(res.statusCode, 200);
+  t.equal(sent[0].constructor.name, 'GetCommand');
+  t.equal(sent[0].input.ConsistentRead, true);
+});
+
+test('createHandler: GET /-by-keys?consistent=true sends a strongly consistent BatchGetItem', async t => {
+  const {sent, res} = await handleWithRecordedReads('/-by-keys?keys=Hoth,Tatooine&consistent=true', {
+    Responses: {T: [{name: 'Hoth'}]},
+    UnprocessedKeys: {}
+  });
+  t.equal(res.statusCode, 200);
+  t.equal(sent[0].constructor.name, 'BatchGetCommand');
+  t.equal(sent[0].input.RequestItems.T.ConsistentRead, true);
+});
+
 // --- parseFilter (structured clauses from `<op>-<field>=<value>` URL grammar) ---
 
 test('parseFilter: empty / missing query returns empty list', t => {

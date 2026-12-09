@@ -254,6 +254,50 @@ test('getByKey: with fields adds ProjectionExpression', async t => {
   t.ok(sent[0].input.ExpressionAttributeNames, 'EAN set');
 });
 
+test('getByKey: consistent:true sets ConsistentRead', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(async cmd => {
+    sent.push(cmd);
+    return {Item: {name: 'Hoth'}};
+  });
+  const params = {ReturnConsumedCapacity: 'TOTAL'};
+  await adapter.getByKey({name: 'Hoth'}, undefined, {consistent: true, params});
+  t.equal(sent[0].input.ConsistentRead, true, 'strong read');
+  t.equal(sent[0].input.ReturnConsumedCapacity, 'TOTAL', 'params kept');
+  t.deepEqual(params, {ReturnConsumedCapacity: 'TOTAL'}, 'caller params untouched');
+});
+
+test('getByKey: without consistent leaves ConsistentRead unset', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(async cmd => {
+    sent.push(cmd);
+    return {Item: {name: 'Hoth'}};
+  });
+  await adapter.getByKey({name: 'Hoth'});
+  t.equal(sent[0].input.ConsistentRead, undefined);
+});
+
+test('getByKeys: consistent:true sets ConsistentRead on the batch', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(async cmd => {
+    sent.push(cmd);
+    return {Responses: {[TABLE]: [{name: 'A'}]}, UnprocessedKeys: {}};
+  });
+  await adapter.getByKeys([{name: 'A'}, {name: 'B'}], undefined, {consistent: true});
+  t.equal(sent[0].constructor.name, 'BatchGetCommand');
+  t.equal(sent[0].input.RequestItems[TABLE].ConsistentRead, true, 'strong read');
+});
+
+test('getByKeys: without consistent leaves ConsistentRead unset', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(async cmd => {
+    sent.push(cmd);
+    return {Responses: {[TABLE]: []}, UnprocessedKeys: {}};
+  });
+  await adapter.getByKeys([{name: 'A'}]);
+  t.equal(sent[0].input.RequestItems[TABLE].ConsistentRead, undefined);
+});
+
 // --- post / put / patch / delete (single ops) ---
 
 test('post: sends PutCommand with attribute_not_exists condition', async t => {
@@ -2959,6 +3003,57 @@ test('getListByParams: allows ConsistentRead on base table (no IndexName)', asyn
   const adapter = new Adapter({client, table: 'T', keyFields: ['name']});
   await adapter.getListByParams({TableName: 'T', ConsistentRead: true});
   t.ok(true, 'base-table consistent read allowed');
+});
+
+const recordReads = sent => async cmd => {
+  sent.push(cmd);
+  if (cmd.input?.Select === 'COUNT') return {Count: 0};
+  return {Items: [], Count: 0};
+};
+
+test('getListByParams: consistent:true sets ConsistentRead', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(recordReads(sent));
+  const params = {TableName: TABLE};
+  await adapter.getListByParams(params, {consistent: true});
+  t.ok(sent.length > 0, 'read sent');
+  t.ok(
+    sent.every(cmd => cmd.input.ConsistentRead === true),
+    'every read is strong'
+  );
+  t.equal(params.ConsistentRead, undefined, 'caller params untouched');
+});
+
+test('getPageByParams: consistent:true sets ConsistentRead', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(recordReads(sent));
+  await adapter.getPageByParams({TableName: TABLE}, {consistent: true});
+  t.equal(sent.length, 1);
+  t.equal(sent[0].input.ConsistentRead, true);
+});
+
+test('getListUnder: consistent:true sets ConsistentRead', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(recordReads(sent), {keyFields: ['state', 'rentalName'], structuralKey: '-sk'});
+  await adapter.getListUnder({state: 'TX'}, {consistent: true});
+  t.ok(sent.length > 0, 'read sent');
+  t.ok(
+    sent.every(cmd => cmd.input.ConsistentRead === true),
+    'every read is strong'
+  );
+});
+
+test('getListByParams: consistent:true on a declared GSI throws ConsistentReadOnGSIRejected', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(recordReads(sent), {indices: {'by-status': {type: 'gsi', pk: 'status'}}});
+  let threw;
+  try {
+    await adapter.getListByParams({TableName: TABLE, IndexName: 'by-status'}, {consistent: true});
+  } catch (err) {
+    threw = err;
+  }
+  t.equal(threw?.name, 'ConsistentReadOnGSIRejected');
+  t.equal(sent.length, 0, 'nothing sent');
 });
 
 test('getListByParams: defers to DynamoDB for undeclared indices (legacy/unknown)', async t => {
