@@ -52,7 +52,7 @@ dynamodb-toolkit/
 │   ├── mass/                        # paginateList, cursorList, iterateList, iterateItems, readList,
 │   │                                #   readListGetItems, readByKeys, writeItems, deleteByKeys,
 │   │                                #   deleteList, copyList, moveList, getTotal, encodeCursor,
-│   │                                #   decodeCursor, mergeMapFn, runPaged
+│   │                                #   decodeCursor, mergeMapFn; run-paged.js (internal, not exported)
 │   │                                #   (legacy aliases: readListByKeys, readOrderedListByKeys,
 │   │                                #    deleteListByKeys, writeList — warnOnce, removed in a future minor)
 │   ├── paths/                       # getPath, setPath, deletePath, applyPatch,

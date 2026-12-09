@@ -413,7 +413,6 @@ interface MassOpResult {
 ```
 
 - `encodeCursor(payload)` / `decodeCursor(cursor)` — base64url JSON. The envelope carries a schema version (`v: 1`); `decodeCursor` accepts version 1 and versionless (pre-3.8 legacy) cursors, strips the version field, and throws `TypeError` on anything else. Debug/test only; callers round-trip cursors opaquely.
-- `runPaged(client, params, onPage, options?)` — low-level paged runner underpinning `deleteListByParams` / `cloneListByParams` / `moveListByParams` / `editListByParams` / `cascadeAll*`.
 
 ### 4.2 List primitives
 
@@ -697,6 +696,14 @@ interface TableDiff {
 
 **Policy:** toolkit owns the plan (ADD-only, never destructive); DynamoDB owns legality (LSI-on-existing-table attempts, key-schema changes, etc.) — those surface as SDK rejections unchanged. No pre-checks that could drift from AWS's evolving rules.
 
+**Lower-level primitives** — the pieces `planTable` / `ensureTable` compose. Each takes the declaration `extractDeclaration(adapter)` returns:
+
+- `buildCreateTableInput(decl)` → the `CreateTableCommand` input for the whole declaration: key schema, attribute definitions, GSIs, LSIs, billing mode, and the stream specification when declared. Throws when `billingMode` is `'PROVISIONED'` without `provisionedThroughput`.
+- `buildAddGsiInput(decl, name, idx)` → the `UpdateTableCommand` input that adds one GSI. Send one per missing GSI; DynamoDB takes one index update per call.
+- `planAddOnly(decl, describeOutput)` → `EnsureTablePlan`, with no I/O: diffs the declaration against a `describeTable` result. `null` means the table is absent, so the plan is a single `create` step.
+- `describeTable(client, tableName)` → the live `Table` description, or `null` when the table doesn't exist. Other SDK errors propagate.
+- `executePlan(client, plan)` → `{executed: string[]}`. Sends each `create` and `add-gsi` step in order; `skip-*` steps do nothing.
+
 ### 8.2 Descriptor record
 
 Opt-in via `descriptorKey` on the Adapter (e.g., `'__adapter__'`). The provisioning helpers write a JSON snapshot of the Adapter's declaration at `{[keyFields[0]]: descriptorKey}` — captures what `DescribeTable` can't see:
@@ -709,7 +716,7 @@ Opt-in via `descriptorKey` on the Adapter (e.g., `'__adapter__'`). The provision
 
 Absence is **neutral by default** (IaC-managed tables don't need the descriptor). `{requireDescriptor: true}` on `verifyTable` opts into strict "toolkit-managed" assertion.
 
-Helpers: `buildDescriptorSnapshot(declaration)` → snapshot object; `compareDescriptor(expected, actual)` → diffs; `readDescriptor(client, table, descriptorKey)` / `writeDescriptor(client, table, descriptorKey, snapshot)` — direct access. `DESCRIPTOR_VERSION` — current snapshot schema version.
+Helpers (each `decl` is what `extractDeclaration(adapter)` returns): `buildDescriptorSnapshot(decl)` → snapshot object, no I/O; `compareDescriptor(stored, decl)` → diffs; `readDescriptor(decl)` → the stored snapshot or `null`; `writeDescriptor(decl)` → overwrites the row with a fresh snapshot and returns it. `descriptorRecordKey(decl)` → the descriptor row's DB key (`descriptorKey` in the first keyField, and in the structural key when declared); throws when `descriptorKey` is unset. `DESCRIPTOR_VERSION` — current snapshot schema version.
 
 ### 8.3 CLI
 
