@@ -75,6 +75,7 @@ const adapter = new Adapter({
 - `primaryKeyAttrs: string[]` — DB primary-key attribute names. `[keyFields[0].name, structuralKey.name]` for composite, `[keyFields[0].name]` for single.
 - `keysOnlyFields: string[]` — key attributes for `options.keysOnly` / `?fields=*keys`.
 - `filterableTypes: Record<string, 'string' | 'number' | 'binary'>` — per-field coercion types inferred from `filterable` + `keyFields` + `indices`.
+- `sparseKeyAttrs: string[]` — key attributes of the `sparse: true` indices; the built-in `prepare` drops each that is `undefined` or `null` on a full write.
 
 ### 1.2 Built-in prepare / revive steps
 
@@ -172,7 +173,7 @@ Every single write funnels through `dispatchWrite(client, batch, checks)` (`src/
 
 ### 1.7 CRUD writes — mass
 
-All mass ops carry a uniform options bag; the bulk-individual variants (`putItems`, `deleteByKeys`, `cloneByKeys`, `moveByKeys`) return `{processed: number}`; the list-op variants return `MassOpResult` (§4.1).
+All mass ops carry a uniform options bag; the bulk-individual variants (`putItems`, `deleteByKeys`, `cloneByKeys`, `moveByKeys`) return `{processed: number}` (`moveByKeys` with `versionField` adds `skipped`, `failed`, and `conflicts`); the list-op variants return `MassOpResult` (§4.1).
 
 **`MassOptions`:**
 
@@ -898,7 +899,8 @@ Reach for a recipe when the question is "how do I do X" rather than "what does m
 - **3.6.0** — `/provisioning` subpath (`planTable` / `ensureTable` / `verifyTable`, descriptor record, CLI).
 - **3.6.1** — Ergonomics-review bug-fix patch (`buildKey` composite pk, `patch` + `versionField` conditions, `getListByParams` honours options).
 - **3.7.0** — Filter URL grammar flipped to **Option W** (`?<op>-<field>=<value>`; the 3.2-era `?f-<field>-<op>=` form is removed), `options.filter` / `options.search` split, `planTable` / `ensureTable` split (no more `{yes}` / `{dryRun}`), `buildKey` simplification (children default, `{self: true}`, `{partial: 'abc'}`, `kind: 'exact'` dropped), `typeField` auto-populate, `stampCreatedAtISO` / `stampCreatedAtEpoch` hook builders, `getListUnder` sugar, `filterable: {ops, type}` form, descriptor-hidden-from-scans default. Break-in-minor with no compat shims except the soft-warned method aliases (`getAll`, `putAll`, …).
-- **Unreleased (next minor)** — Framework adapters absorbed as subpath exports (`/express`, `/koa`, `/fetch`, `/lambda` — the standalone `dynamodb-toolkit-*` packages become frozen re-export thunks). Cursor pagination (`cursorList`, `adapter.getPage` / `getPageByParams`, wire `?cursor` + envelope `cursor`). Configurable batch retry (`RetryOptions` on `applyBatch` / `getBatch` sentinels, `mass` helper tails, Adapter `retry` option + per-call `options.retry`). REST wire: `-by-keys` routes + `keys` param (`-by-names` / `names` stay as aliases), unscoped-`DELETE /` guard (`?confirm` + `policy.confirmMassDelete`), `?max-items` / `?resume` resumable mass ops, rich mass result body, `?format=jsonl`. Cursor envelope versioned (`v: 1`). `coerceFilterValue` public, `applyFilter` `filterFallbacks` diagnostic, `buildCondition` `in` takes `value`, `random` made uniform.
+- **3.8.0** — Framework adapters absorbed as subpath exports (`/express`, `/koa`, `/fetch`, `/lambda` — the standalone `dynamodb-toolkit-*` packages become frozen re-export thunks). Cursor pagination (`cursorList`, `adapter.getPage` / `getPageByParams`, wire `?cursor` + envelope `cursor`). Configurable batch retry (`RetryOptions` on `applyBatch` / `getBatch` sentinels, `mass` helper tails, Adapter `retry` option + per-call `options.retry`). REST wire: `-by-keys` routes + `keys` param (`-by-names` / `names` stay as aliases), unscoped-`DELETE /` guard (`?confirm` + `policy.confirmMassDelete`), `?max-items` / `?resume` resumable mass ops, rich mass result body, `?format=jsonl`. Cursor envelope versioned (`v: 1`). `coerceFilterValue` public, `applyFilter` `filterFallbacks` diagnostic, `buildCondition` `in` takes `value`, `random` made uniform.
+- **3.9.0** — `getByIndex` (findOne over an index; `IndexKeyNotUnique` on two rows) and `getByKey*` primary-key only; `consistent` honored on gets, `*ByParams`, and the REST routes; version-checked moves (including the batch moves with `versionField`), resumed moves that finish, and a subtree move that keeps its root until every child moved; `sparse: true` implemented, `{onlyWhen}` retracted; `kind` and the dead `ignoreIndirection` options removed.
 
 ## Links
 
