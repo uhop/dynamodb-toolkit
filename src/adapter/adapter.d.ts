@@ -1159,7 +1159,9 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * `options.mapFn` composes after the prefix swap. Resumable via
    * `maxItems` + `resumeToken` on the descendants phase; the self-move
-   * runs only when pagination completes. With `versionField`, each source
+   * runs only when pagination completes and no descendant landed in
+   * `failed` or `conflicts`, so the root stays as the resume anchor. With
+   * `versionField`, each source
    * delete conditions on the version read; a mismatch removes the copy and
    * buckets the source key into `conflicts`.
    */

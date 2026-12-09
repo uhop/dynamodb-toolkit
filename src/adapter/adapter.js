@@ -1704,7 +1704,8 @@ export class Adapter {
     queryParams.TableName = this.table;
     queryParams = this._applyAsOf(queryParams, options?.asOf);
     const childrenResult = await this._subtreeRename(queryParams, mapFn, options);
-    if (childrenResult.cursor) return childrenResult;
+    // The root stays as the resume anchor until every descendant has moved.
+    if (childrenResult.cursor || childrenResult.failed.length || childrenResult.conflicts.length) return childrenResult;
 
     const selfResult = await this._cascadeSelfMove(srcKey, mapFn);
     return this._mergeMassOpResults(childrenResult, selfResult);

@@ -213,7 +213,7 @@ Gated by `relationships.structural` on the adapter. Throws `CascadeNotDeclared` 
 
 - `deleteAllUnder(srcKey, options?)` → `MassOpResult` — leaf-first. Delete every descendant of `srcKey` via `deleteListByParams(buildKey(srcKey))`, then the self node. Self-delete runs only when descendants pagination completes (no intermediate cursor).
 - `cloneAllUnder(srcKey, dstKey, options?)` / `cloneAllUnderBy(srcKey, mapFn, options?)` — root-first. Copy self + descendants. The prefix-swap variant uses `swapPrefix(srcKey, dstKey)` + `options.mapFn` composition; the `-By` variant delegates destination choice to `mapFn`. Source untouched.
-- `moveAllUnder(srcKey, dstKey, options?)` / `moveAllUnderBy(srcKey, mapFn, options?)` — leaf-first, two-phase idempotent (shared `_subtreeRename` with `rename`, including its refused-put rule).
+- `moveAllUnder(srcKey, dstKey, options?)` / `moveAllUnderBy(srcKey, mapFn, options?)` — leaf-first, two-phase idempotent (shared `_subtreeRename` with `rename`, including its refused-put rule). The self row moves only when the descendants finished with no `failed` or `conflicts` entry; otherwise it stays as the resume anchor.
 
 All cascade primitives honour `options.maxItems` / `options.resumeToken`. The self-node phase runs only on the first invocation (cloneAll/moveAll root-first) or the final invocation (deleteAll leaf-first).
 

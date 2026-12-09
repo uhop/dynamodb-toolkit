@@ -2173,6 +2173,40 @@ test('moveAllUnder: a different row at the self destination → failed, source k
   t.equal(deletes.length, 0, 'same version, different content: the source stays');
 });
 
+test('moveAllUnder: a failed descendant holds the root in place', async t => {
+  const sent = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    sent.push(cmd);
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') {
+      return {Items: [{state: 'TX', city: 'Austin', rentalName: 'R1', _sk: 'TX|Austin|R1', _version: 1}]};
+    }
+    if (n === 'PutCommand') throw Object.assign(new Error('bad item'), {name: 'ValidationException'});
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.failed.length, 1);
+  t.equal(r.cursor, undefined);
+  t.equal(sent.filter(c => c.constructor.name === 'GetCommand').length, 0, 'self move not started');
+  t.equal(sent.filter(c => c.constructor.name === 'DeleteCommand').length, 0, 'nothing deleted');
+});
+
+test('moveAllUnder: a conflicting descendant holds the root in place', async t => {
+  const sent = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    sent.push(cmd);
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') {
+      return {Items: [{state: 'TX', city: 'Austin', rentalName: 'R1', _sk: 'TX|Austin|R1', _version: 1}]};
+    }
+    if (n === 'DeleteCommand' && cmd.input.Key._sk === 'TX|Austin|R1') throw conditionFailure();
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.conflicts.length, 1);
+  t.equal(sent.filter(c => c.constructor.name === 'GetCommand').length, 0, 'self move not started');
+});
+
 test('moveAllUnder: a row with no version moves with an unconditioned delete', async t => {
   const deletes = [];
   const {adapter} = makeVersionedCascadeAdapter(async cmd => {
