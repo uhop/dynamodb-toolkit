@@ -195,7 +195,7 @@ Methods:
 - `deleteListByParams(params, options?)` → `MassOpResult` (resumable)
 - `cloneByKeys(keys, mapFn, options?)` → `{processed}`
 - `cloneListByParams(params, mapFn, options?)` → `MassOpResult` (resumable; `mapFn` returning falsy drops that item silently)
-- `moveByKeys(keys, mapFn, options?)` → `{processed}` (sum of put + delete = ~2× item count on success)
+- `moveByKeys(keys, mapFn, options?)` → `{processed}` (sum of put + delete = ~2× item count on success); with `versionField`, moved item by item with `rename`'s checks, returning `{processed, skipped, failed, conflicts}` with `processed` counting items
 - `moveListByParams(params, mapFn, options?)` → `MassOpResult`
 - `editListByParams(params, mapFn, options?)` → `MassOpResult` — per-item read → diff → UpdateItem. Unchanged items → `skipped`; `mapFn` returning falsy → `skipped`; items that vanish mid-scan → `skipped` (via CCF on the existence guard). Key-touching diffs → `failed` (or auto-promote to move with `allowKeyChange`).
 - `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename, constructive-before-destructive. Put at destination then delete at source. The source scope is every descendant of `fromExample`; for one row, use `move`. Crashes mid-phase leave source intact. A refused put whose destination equals the copy (a resumed run's own) goes on to the delete; any other destination → `failed` (`ConditionalCheckFailed`), source kept. `options.mapFn` composes after the `swapPrefix(fromExample, toExample)` mapping. Non-transactional — caller's job to coordinate reads during the rename window.
@@ -205,7 +205,7 @@ Methods:
 
 **Idempotency:** re-running a mass op with the same `params` + `resumeToken` is safe:
 - `deleteListByParams` — re-delete of already-absent items succeeds (DynamoDB Delete is idempotent).
-- `cloneListByParams` / `moveListByParams` — put-collisions during resume bucket into `skipped` if `ifNotExists` is set; otherwise clobber (default BatchWrite semantics).
+- `cloneListByParams` — put-collisions during resume bucket into `skipped` if `ifNotExists` is set; otherwise clobber (default BatchWrite semantics). `moveListByParams` reads no `ifNotExists`: without `versionField` it overwrites the destination; with it, it moves item by item with `rename`'s checks, so a destination holding a different row lands in `failed`.
 
 ### 1.8 Cascade primitives (A6')
 
@@ -805,7 +805,7 @@ new Adapter({
 - `patch(key, patch, {expectedVersion?})` — conditions on `attribute_not_exists(<pk>) OR <versionField> = :expectedVersion` when supplied; falls through to `attribute_exists(<pk>)` otherwise. UpdateExpression always `ADD <versionField> :1` when declared.
 - `delete(key, {expectedVersion?})` — conditions on `<versionField> = :expectedVersion` when supplied; no increment (item is gone).
 - `edit(key, mapFn)` / `editListByParams(params, mapFn)` — read the observed version, condition on it, increment. Mass-op results bucket CCF-on-version-mismatch into `conflicts: [{key, reason: 'VersionConflict', sdkError}]`.
-- `rename` / `moveAllUnder` / `moveAllUnderBy` — delete each source row on `<versionField> = :observed`, the version the move read. A mismatch leaves the source, removes the copy (conditioned on the copy's own version), and buckets `{key, reason: 'VersionConflict', sdkError}` into `conflicts`; re-running moves the current version. A copy that can't be removed lands in `failed` under its own key. `move(key, mapFn)` adds the same condition to its transaction's delete, so a mismatch cancels the whole move. `moveByKeys` / `moveListByParams` write through `BatchWriteItem`, which takes no condition.
+- `rename` / `moveAllUnder` / `moveAllUnderBy` — delete each source row on `<versionField> = :observed`, the version the move read. A mismatch leaves the source, removes the copy (conditioned on the copy's own version), and buckets `{key, reason: 'VersionConflict', sdkError}` into `conflicts`; re-running moves the current version. A copy that can't be removed lands in `failed` under its own key. `move(key, mapFn)` adds the same condition to its transaction's delete, so a mismatch cancels the whole move. With `versionField` declared, `moveByKeys` / `moveListByParams` move item by item (`BatchWriteItem` takes no condition): the same checks as `rename`, a destination holding a different row lands in `failed` instead of being overwritten, and `processed` counts items moved.
 
 Round-trips: `revive` preserves `versionField` + `createdAtField` (unlike other `technicalPrefix`-stripped fields) so read-modify-write cycles work without explicit handling.
 

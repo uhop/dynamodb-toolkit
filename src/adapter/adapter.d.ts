@@ -1021,13 +1021,17 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
   cloneListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassOptions): Promise<MassOpResult>;
   /**
    * Move each item identified by a key (paired put + delete chunks).
+   * With `versionField` declared it moves item by item instead, since
+   * `BatchWriteItem` takes no condition: the checks of {@link Adapter.rename},
+   * so a destination holding a different row lands in `failed`.
    *
    * @param keys Source keys.
    * @param mapFn Transform applied before writing the destination. Default identity.
    * @param options Strategy / extra DynamoDB input.
-   * @returns `{processed}` — sum of put + delete actions (≈ 2× the moved-item count on success).
+   * @returns `{processed}` — sum of put + delete actions (≈ 2× the moved-item count on success);
+   *   with `versionField`, `processed` counts items moved, beside `skipped`, `failed`, and `conflicts`.
    */
-  moveByKeys(keys: (TKey | Raw<TKey>)[], mapFn: (item: TItem) => TItem, options?: MassOptions): Promise<{processed: number}>;
+  moveByKeys(keys: (TKey | Raw<TKey>)[], mapFn: (item: TItem) => TItem, options?: MassOptions): Promise<{processed: number} | Omit<MassOpResult, 'cursor'>>;
   /**
    * Move every item matching `params` (paired put + delete chunks).
    * Resumable via `options.maxItems` + `options.resumeToken`. `mapFn`
@@ -1039,6 +1043,9 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * @param options Resumable mass-op options.
    * @returns `MassOpResult` — `processed` is the sum of put + delete actions
    *   (≈ 2× the moved-item count on success); `cursor` present when stopped by `maxItems`.
+   *   With `versionField` declared it moves item by item with the checks of
+   *   {@link Adapter.rename} (`BatchWriteItem` takes no condition), and `processed`
+   *   counts items moved.
    */
   moveListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassOptions): Promise<MassOpResult>;
   /**

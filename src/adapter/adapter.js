@@ -2070,6 +2070,8 @@ export class Adapter {
     const items = await readByKeys(this.client, this.table, dynamoKeys, undefined, retry);
     const valid = items.filter(Boolean);
     if (!valid.length) return {processed: 0};
+    // BatchWriteItem takes no condition: a declared version moves item by item.
+    if (this.versionField) return this._moveItems(valid, mapFn);
 
     let processed = 0;
     for (let i = 0; i < valid.length; i += MOVE_CHUNK) {
@@ -2098,6 +2100,7 @@ export class Adapter {
     p = this._applyAsOf(p, options?.asOf);
     p = this._hideDescriptor(p, options);
     p = cleanParams(p);
+    if (this.versionField) return this._subtreeRename(p, mapFn, options);
 
     const retry = options?.retry ?? this.retry;
     return runPaged(this.client, p, options, async items => {

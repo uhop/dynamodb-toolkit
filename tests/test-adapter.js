@@ -2259,6 +2259,73 @@ test('rename: a version conflict on a source delete undoes the copy and reports 
   );
 });
 
+test('moveByKeys: with versionField, moves item by item and deletes at the version read', async t => {
+  const sent = [];
+  const {adapter} = makeVersionedAdapter(async cmd => {
+    sent.push(cmd);
+    if (cmd.constructor.name === 'BatchGetCommand') return {Responses: {[TABLE]: [{name: 'A', x: 1, _version: 5}]}, UnprocessedKeys: {}};
+    return {};
+  });
+  const r = await adapter.moveByKeys([{name: 'A'}], item => ({...item, name: 'A-moved'}));
+  t.equal(r.processed, 1, 'counts items moved');
+  const names = sent.map(c => c.constructor.name);
+  t.equal(names.filter(n => n === 'BatchWriteCommand').length, 0, 'no batch write');
+  const del = sent.find(c => c.constructor.name === 'DeleteCommand');
+  t.deepEqual(del.input.Key, {name: 'A'});
+  t.equal(versionOf(del.input), 5);
+});
+
+test('moveByKeys: with versionField, a changed source is a conflict and the copy is undone', async t => {
+  const deletes = [];
+  const {adapter} = makeVersionedAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'BatchGetCommand') return {Responses: {[TABLE]: [{name: 'A', x: 1, _version: 5}]}, UnprocessedKeys: {}};
+    if (n === 'DeleteCommand') {
+      deletes.push(cmd.input);
+      if (cmd.input.Key.name === 'A') throw conditionFailure();
+    }
+    return {};
+  });
+  const r = await adapter.moveByKeys([{name: 'A'}], item => ({...item, name: 'A-moved'}));
+  t.equal(r.processed, 0);
+  t.equal(r.conflicts.length, 1);
+  t.deepEqual(
+    deletes.map(d => d.Key.name),
+    ['A', 'A-moved'],
+    'source delete refused, copy removed'
+  );
+});
+
+test('moveListByParams: with versionField, a different row at the destination is failed, not overwritten', async t => {
+  const sent = [];
+  const {adapter} = makeVersionedAdapter(async cmd => {
+    sent.push(cmd);
+    const n = cmd.constructor.name;
+    if (n === 'ScanCommand' || n === 'QueryCommand') return {Items: [{name: 'A', x: 1, _version: 2}]};
+    if (n === 'PutCommand') throw conditionFailure();
+    if (n === 'GetCommand') return {Item: {name: 'A-moved', x: 99, _version: 7}};
+    return {};
+  });
+  const r = await adapter.moveListByParams({}, item => ({...item, name: 'A-moved'}));
+  t.equal(r.processed, 0);
+  t.equal(r.failed.length, 1);
+  t.equal(r.failed[0].reason, 'ConditionalCheckFailed');
+  t.equal(sent.filter(c => c.constructor.name === 'BatchWriteCommand').length, 0, 'no batch write');
+  t.equal(sent.filter(c => c.constructor.name === 'DeleteCommand').length, 0, 'source kept');
+});
+
+test('moveListByParams: without versionField, still batches', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(async cmd => {
+    sent.push(cmd);
+    const n = cmd.constructor.name;
+    if (n === 'ScanCommand' || n === 'QueryCommand') return {Items: [{name: 'A', x: 1}]};
+    return {UnprocessedItems: {}};
+  });
+  await adapter.moveListByParams({}, item => ({...item, name: 'A-moved'}));
+  t.equal(sent.filter(c => c.constructor.name === 'BatchWriteCommand').length, 1);
+});
+
 test('move: the transaction deletes the source only at the version read', async t => {
   const sent = [];
   const {adapter} = makeVersionedAdapter(async cmd => {

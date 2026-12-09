@@ -131,7 +131,7 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 - `deleteListByParams(params, options?)` → `MassOpResult` (resumable).
 - `cloneByKeys(keys, mapFn, options?)` → `{processed}`.
 - `cloneListByParams(params, mapFn, options?)` → `MassOpResult` (resumable).
-- `moveByKeys(keys, mapFn, options?)` → `{processed}`.
+- `moveByKeys(keys, mapFn, options?)` → `{processed}`; with `versionField`, also `skipped` / `failed` / `conflicts` (moved item by item, checked).
 - `moveListByParams(params, mapFn, options?)` → `MassOpResult` (resumable).
 - `editListByParams(params, mapFn, options?)` → `MassOpResult` (resumable; unchanged items → `skipped`).
 - `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename (put-then-delete, constructive first).
@@ -347,7 +347,7 @@ const {v: version, ...snapshot} = await adapter.getByKey(k); // read, bring back
 await adapter.patch(k, {x: 'y'}, {expectedVersion: version}); // condition on version=N
 ```
 
-`post` inits to `1`. `put` reads version from the caller's item, conditions on `attribute_not_exists(<pk>) OR <versionField> = :observed`, writes `observed + 1`. `patch` conditions when `expectedVersion` is supplied, always `ADD +1`. `edit` / `editListByParams` handle it automatically via read-then-write; mass-op results bucket into `conflicts: [{key, reason: 'VersionConflict'}]`. `rename`, `moveAllUnder[By]`, and `move` delete the source only at the version they read: a mismatch leaves the source, removes the copy, and lands in `conflicts` (`move` throws instead, its transaction cancelled). `moveByKeys` / `moveListByParams` write through `BatchWriteItem`, which takes no condition.
+`post` inits to `1`. `put` reads version from the caller's item, conditions on `attribute_not_exists(<pk>) OR <versionField> = :observed`, writes `observed + 1`. `patch` conditions when `expectedVersion` is supplied, always `ADD +1`. `edit` / `editListByParams` handle it automatically via read-then-write; mass-op results bucket into `conflicts: [{key, reason: 'VersionConflict'}]`. `rename`, `moveAllUnder[By]`, and `move` delete the source only at the version they read: a mismatch leaves the source, removes the copy, and lands in `conflicts` (`move` throws instead, its transaction cancelled). With `versionField` declared, `moveByKeys` / `moveListByParams` move item by item (`BatchWriteItem` takes no condition): the same checks as `rename`, a destination holding a different row lands in `failed` instead of being overwritten, and `processed` counts items moved.
 
 ## Scope-freeze (asOf)
 
