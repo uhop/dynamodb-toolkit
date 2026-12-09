@@ -1503,6 +1503,34 @@ export class Adapter {
     return data.Item;
   }
 
+  // A move's source delete, conditioned on the version the move read so a
+  // concurrent update isn't deleted with the row. Unconditioned without one.
+  _deleteAtVersion(key, item) {
+    const params = {TableName: this.table, Key: key};
+    const {observed} = this._applyVersionToItem(item);
+    if (observed === undefined) return params;
+    params.ExpressionAttributeNames = {'#vf': this.versionField};
+    params.ExpressionAttributeValues = {':vf': observed};
+    params.ConditionExpression = '#vf = :vf';
+    return params;
+  }
+
+  // The source changed after the move copied it: take the copy back (at its
+  // own version) so a retry starts clean, and report the conflict.
+  async _undoMoveCopy(srcKey, copy, err) {
+    /** @type {import('../mass/index.js').MassOpConflict[]} */
+    const conflicts = [{key: srcKey, reason: 'VersionConflict', sdkError: err}];
+    /** @type {import('../mass/index.js').MassOpFailure[]} */
+    const failed = [];
+    const copyKey = this._restrictKey(copy);
+    try {
+      await this.client.send(new DeleteCommand(this._deleteAtVersion(copyKey, copy)));
+    } catch (undoErr) {
+      failed.push({key: copyKey, reason: classifyMassOpError(undoErr), details: undoErr?.message, sdkError: undoErr});
+    }
+    return {failed, conflicts};
+  }
+
   async _cascadeSelfDelete(srcKey) {
     const dbKey = this._toKey(srcKey);
     // ifExists: distinguish "deleted the self node" from "self was absent"
@@ -1583,9 +1611,10 @@ export class Adapter {
     // Phase 2: delete src. Partial failure leaves a duplicate — bucket as
     // failed so the caller knows to clean up.
     try {
-      await this.client.send(new DeleteCommand({TableName: this.table, Key: srcDbKey}));
+      await this.client.send(new DeleteCommand(this._deleteAtVersion(srcDbKey, rawItem)));
       return {processed: 1, skipped: 0, failed: [], conflicts: []};
     } catch (err) {
+      if (isConditionFailure(err)) return {processed: 0, skipped: 0, ...(await this._undoMoveCopy(srcDbKey, prepared, err))};
       return {
         processed: 0,
         skipped: 0,
@@ -1683,6 +1712,8 @@ export class Adapter {
       let skipped = 0;
       /** @type {import('../mass/index.js').MassOpFailure[]} */
       const failed = [];
+      /** @type {import('../mass/index.js').MassOpConflict[]} */
+      const conflicts = [];
 
       for (const rawItem of items) {
         const srcKey = this._restrictKey(rawItem);
@@ -1707,14 +1738,20 @@ export class Adapter {
         }
 
         try {
-          await this.client.send(new DeleteCommand({TableName: this.table, Key: srcKey}));
+          await this.client.send(new DeleteCommand(this._deleteAtVersion(srcKey, rawItem)));
           ++processed;
         } catch (err) {
+          if (isConditionFailure(err)) {
+            const undo = await this._undoMoveCopy(srcKey, prepared, err);
+            failed.push(...undo.failed);
+            conflicts.push(...undo.conflicts);
+            continue;
+          }
           failed.push({key: srcKey, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
         }
       }
 
-      return {processed, skipped, failed};
+      return {processed, skipped, failed, conflicts};
     });
   }
 
@@ -2104,7 +2141,7 @@ export class Adapter {
 
     const writeBatch = options?.force ? await this.makePut(cloned, {force: true, params: options?.params}) : await this.makePost(cloned);
     const writeChecks = await this.hooks.checkConsistency(writeBatch);
-    const deleteBatch = await this.makeDelete(key, {params: options?.params});
+    const deleteBatch = await this.makeDelete(key, {params: options?.params, expectedVersion: this._applyVersionToItem(item).observed});
     const deleteChecks = await this.hooks.checkConsistency(deleteBatch);
 
     await applyTransaction(this.client, writeChecks, writeBatch, deleteChecks, deleteBatch);

@@ -953,6 +953,8 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
 
   /**
    * `clone` + delete the source — bundled into a single `TransactWriteItems`.
+   * With `versionField`, the delete conditions on the version read, so a
+   * concurrent update cancels the transaction.
    * Returns the moved item on success, `undefined` when the source is missing.
    *
    * @param key Source item key.
@@ -1072,7 +1074,9 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * `options.kind` selects the source scope shape: defaults to
    * `'children'` (subtree rename), set `'exact'` for a leaf. Resumable
    * via `options.maxItems` + `options.resumeToken`. Put-collisions
-   * (destination already exists) bucket into `skipped`.
+   * (destination already exists) bucket into `skipped`. With `versionField`,
+   * each source delete conditions on the version read; a mismatch removes
+   * the copy and buckets the source key into `conflicts`.
    */
   rename(
     fromExample: Partial<TItem>,
@@ -1155,7 +1159,9 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * `options.mapFn` composes after the prefix swap. Resumable via
    * `maxItems` + `resumeToken` on the descendants phase; the self-move
-   * runs only when pagination completes.
+   * runs only when pagination completes. With `versionField`, each source
+   * delete conditions on the version read; a mismatch removes the copy and
+   * buckets the source key into `conflicts`.
    */
   moveAllUnder(srcKey: Partial<TItem>, dstKey: Partial<TItem>, options?: MoveAllUnderOptions<TItem>): Promise<MassOpResult>;
   /**

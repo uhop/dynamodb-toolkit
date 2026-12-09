@@ -2016,6 +2016,157 @@ test('move: get + put + delete via TransactWrite', async t => {
   t.equal(sent[1].input.TransactItems.length, 2);
 });
 
+// --- move paths condition the source delete on the version read ---
+
+const versionOf = input => {
+  const names = input.ExpressionAttributeNames || {};
+  const m = /^(#\w+) = (:\w+)$/.exec(input.ConditionExpression || '');
+  return m && names[m[1]] === '_version' ? input.ExpressionAttributeValues[m[2]] : undefined;
+};
+
+const conditionFailure = () => Object.assign(new Error('version changed'), {name: 'ConditionalCheckFailedException'});
+
+const makeVersionedCascadeAdapter = clientHandler =>
+  makeAdapter(clientHandler, {
+    keyFields: [
+      {name: 'state', type: 'string'},
+      {name: 'city', type: 'string'},
+      {name: 'rentalName', type: 'string'}
+    ],
+    structuralKey: {name: '_sk', separator: '|'},
+    technicalPrefix: '_',
+    versionField: '_version',
+    relationships: {structural: true}
+  });
+
+test('moveAllUnder: each source delete is conditioned on the version read', async t => {
+  const deletes = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') {
+      return {Items: [{state: 'TX', city: 'Austin', rentalName: 'R1', _sk: 'TX|Austin|R1', _version: 7}]};
+    }
+    if (n === 'GetCommand') return {Item: {state: 'TX', city: 'Austin', _sk: 'TX|Austin', _version: 3}};
+    if (n === 'DeleteCommand') deletes.push(cmd.input);
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.processed, 2);
+  t.deepEqual(
+    deletes.map(d => [d.Key._sk, versionOf(d)]),
+    [
+      ['TX|Austin|R1', 7],
+      ['TX|Austin', 3]
+    ]
+  );
+});
+
+test('moveAllUnder: a version conflict on the self delete undoes the copy and reports a conflict', async t => {
+  const deletes = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') return {Items: []};
+    if (n === 'GetCommand') return {Item: {state: 'TX', city: 'Austin', _sk: 'TX|Austin', _version: 3}};
+    if (n === 'DeleteCommand') {
+      deletes.push(cmd.input);
+      if (cmd.input.Key._sk === 'TX|Austin') throw conditionFailure();
+    }
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.processed, 0);
+  t.equal(r.failed.length, 0);
+  t.equal(r.conflicts.length, 1);
+  t.equal(r.conflicts[0].reason, 'VersionConflict');
+  t.deepEqual(r.conflicts[0].key, {state: 'TX', _sk: 'TX|Austin'});
+  t.deepEqual(
+    deletes.map(d => [d.Key._sk, versionOf(d)]),
+    [
+      ['TX|Austin', 3],
+      ['TX|Dallas', 3]
+    ],
+    'source delete refused, then the copy removed on its own version'
+  );
+});
+
+test('moveAllUnder: a failed undo of the copy is reported as failed beside the conflict', async t => {
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') return {Items: []};
+    if (n === 'GetCommand') return {Item: {state: 'TX', city: 'Austin', _sk: 'TX|Austin', _version: 3}};
+    if (n === 'DeleteCommand') throw conditionFailure();
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.conflicts.length, 1);
+  t.equal(r.failed.length, 1);
+  t.deepEqual(r.failed[0].key, {state: 'TX', _sk: 'TX|Dallas'}, 'the copy left behind');
+});
+
+test('moveAllUnder: a row with no version moves with an unconditioned delete', async t => {
+  const deletes = [];
+  const {adapter} = makeVersionedCascadeAdapter(async cmd => {
+    const n = cmd.constructor.name;
+    if (n === 'QueryCommand' || n === 'ScanCommand') return {Items: []};
+    if (n === 'GetCommand') return {Item: {state: 'TX', city: 'Austin', _sk: 'TX|Austin'}};
+    if (n === 'DeleteCommand') deletes.push(cmd.input);
+    return {};
+  });
+  const r = await adapter.moveAllUnder({state: 'TX', city: 'Austin'}, {state: 'TX', city: 'Dallas'});
+  t.equal(r.processed, 1);
+  t.equal(deletes.length, 1);
+  t.equal(deletes[0].ConditionExpression, undefined);
+});
+
+test('rename: a version conflict on a source delete undoes the copy and reports a conflict', async t => {
+  const deletes = [];
+  const {adapter} = makeAdapter(
+    async cmd => {
+      const n = cmd.constructor.name;
+      if (n === 'QueryCommand' || n === 'ScanCommand') {
+        return {Items: [{state: 'TX', rentalName: 'Dallas', _sk: 'TX|Dallas', _version: 2}]};
+      }
+      if (n === 'DeleteCommand') {
+        deletes.push(cmd.input);
+        if (cmd.input.Key._sk === 'TX|Dallas') throw conditionFailure();
+      }
+      return {};
+    },
+    {
+      keyFields: [
+        {name: 'state', type: 'string'},
+        {name: 'rentalName', type: 'string'}
+      ],
+      structuralKey: {name: '_sk', separator: '|'},
+      technicalPrefix: '_',
+      versionField: '_version'
+    }
+  );
+  const r = await adapter.rename({state: 'TX'}, {state: 'FL'});
+  t.equal(r.processed, 0);
+  t.equal(r.conflicts.length, 1);
+  t.equal(r.conflicts[0].reason, 'VersionConflict');
+  t.deepEqual(
+    deletes.map(d => [d.Key._sk, versionOf(d)]),
+    [
+      ['TX|Dallas', 2],
+      ['FL|Dallas', 2]
+    ]
+  );
+});
+
+test('move: the transaction deletes the source only at the version read', async t => {
+  const sent = [];
+  const {adapter} = makeVersionedAdapter(async cmd => {
+    sent.push(cmd);
+    if (cmd.constructor.name === 'GetCommand') return {Item: {name: 'A', x: 1, _version: 4}};
+    return {};
+  });
+  await adapter.move({name: 'A'}, item => ({...item, name: 'A-moved'}));
+  const del = sent[1].input.TransactItems.find(i => i.Delete).Delete;
+  t.equal(versionOf(del), 4);
+});
+
 // --- adapter.buildKey (A1') ---
 
 test('adapter.buildKey: single-field keyFields → equality', t => {

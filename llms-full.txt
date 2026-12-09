@@ -805,6 +805,7 @@ new Adapter({
 - `patch(key, patch, {expectedVersion?})` — conditions on `attribute_not_exists(<pk>) OR <versionField> = :expectedVersion` when supplied; falls through to `attribute_exists(<pk>)` otherwise. UpdateExpression always `ADD <versionField> :1` when declared.
 - `delete(key, {expectedVersion?})` — conditions on `<versionField> = :expectedVersion` when supplied; no increment (item is gone).
 - `edit(key, mapFn)` / `editListByParams(params, mapFn)` — read the observed version, condition on it, increment. Mass-op results bucket CCF-on-version-mismatch into `conflicts: [{key, reason: 'VersionConflict', sdkError}]`.
+- `rename` / `moveAllUnder` / `moveAllUnderBy` — delete each source row on `<versionField> = :observed`, the version the move read. A mismatch leaves the source, removes the copy (conditioned on the copy's own version), and buckets `{key, reason: 'VersionConflict', sdkError}` into `conflicts`; re-running moves the current version. A copy that can't be removed lands in `failed` under its own key. `move(key, mapFn)` adds the same condition to its transaction's delete, so a mismatch cancels the whole move. `moveByKeys` / `moveListByParams` write through `BatchWriteItem`, which takes no condition.
 
 Round-trips: `revive` preserves `versionField` + `createdAtField` (unlike other `technicalPrefix`-stripped fields) so read-modify-write cycles work without explicit handling.
 
