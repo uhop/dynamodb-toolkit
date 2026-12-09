@@ -309,8 +309,8 @@ export class Adapter {
     // Default retry policy for chunked batch I/O (BatchWriteItem / BatchGetItem):
     // {backoff?: () => Iterable<number>, maxAttempts?: number}. Per-call
     // options.retry overrides. Default unset — AWS-guidance backoff (50ms → 20s
-    // cap, 8 attempts). Transactions are excluded: the SDK's adaptive retry
-    // handles those.
+    // cap, 8 attempts). Transactions are excluded: their conflicts are the
+    // caller's to retry.
     if (options.retry !== undefined) this.retry = options.retry;
 
     this.client = options.client;

@@ -255,7 +255,7 @@ export interface AdapterOptions<TItem extends Record<string, unknown>, _TKey = P
    * `BatchGetItem`) issued by this adapter's bulk methods. Per-call
    * `options.retry` overrides. Default unset — the AWS-guidance schedule
    * (exponential + full jitter, 50 ms → 20 s cap, 8 attempts). Transactions
-   * are excluded: the SDK's adaptive retry handles those.
+   * are excluded: their conflicts are the caller's to retry.
    */
   retry?: RetryOptions;
   /** Per-instance hook overrides; merges over {@link defaultHooks}. */

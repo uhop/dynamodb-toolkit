@@ -64,7 +64,7 @@ await adapter.delete({name: 'Alderaan'});
 | `createdAtField` | `string` | Enables `options.asOf` on mass ops (`<createdAtField> <= :asOf`). Not auto-written — use `stampCreatedAtISO`/`stampCreatedAtEpoch` in `prepare`. Must start with `technicalPrefix`. |
 | `relationships` | `{structural?: boolean}` | Gates cascade primitives. `{structural: true}` treats composite `structuralKey` as the parent-child hierarchy. |
 | `descriptorKey` | `string` | Opt-in reserved-record key (e.g. `'__adapter__'`) for the provisioning descriptor snapshot. List ops auto-filter this row; opt-out via `{includeDescriptor: true}`. |
-| `retry` | `RetryOptions` | Default retry policy (`{backoff?: () => Iterable<number>, maxAttempts?}`) for chunked `BatchWriteItem` / `BatchGetItem` in bulk methods. Per-call `options.retry` overrides. Default: exponential + jitter, 50 ms → 20 s cap, 8 attempts. Transactions excluded (SDK adaptive retry). |
+| `retry` | `RetryOptions` | Default retry policy (`{backoff?: () => Iterable<number>, maxAttempts?}`) for chunked `BatchWriteItem` / `BatchGetItem` in bulk methods. Per-call `options.retry` overrides. Default: exponential + jitter, 50 ms → 20 s cap, 8 attempts. Transactions excluded (their conflicts are the caller's to retry). |
 | `projectionFieldMap` | `Record<string, string>` | Alias → real field for projections. |
 | `indirectIndices` | `Record<string, 1 \| true>` | Legacy form — synthesised into `indices` as `{type: 'gsi', indirect: true, projection: 'keys-only'}`. |
 | `hooks` | `AdapterHooks<TItem>` | Per-instance overrides; merges over defaults. Built-in prepare/revive steps compose with user hooks. |
@@ -187,7 +187,7 @@ interface MassOpResult {
 
 - `applyBatch(client, ...descriptors)` → `Promise<number>` — chunked `BatchWriteItem` (25/call), `UnprocessedItems` retry. Accepts an `{options: {retry?: RetryOptions}}` sentinel at any position.
 - `applyTransaction(client, ...descriptors)` → `Promise<number>` — single `TransactWriteItems` (limit `TRANSACTION_LIMIT` = 100). Accepts `{options: {clientRequestToken?, returnConsumedCapacity?, returnItemCollectionMetrics?}}` sentinel at any position; later entries win on merge.
-- `explainTransactionCancellation(err, ...descriptors)` → `{failures, message} \| null` — maps `CancellationReasons` back to input descriptors. `failures[i]` has `{index, descriptor, code, message?, item?}` (`item` populated when the descriptor set `returnFailedItem: true`). Returns `null` for non-cancellation errors.
+- `explainTransactionCancellation(err, ...descriptors)` → `{failures, message} \| null` — maps `CancellationReasons` back to input descriptors. `failures[i]` has `{index, descriptor, code, message?, item?}` (`item` populated when the descriptor set `returnFailedItem: true`). Returns `null` for non-cancellation errors. A `TransactionConflict` reason (or a single write's `TransactionConflictException`) is the caller's to retry, since the SDKs don't: re-send the same request under one `clientRequestToken`, and rebuild it instead after a `ConditionalCheckFailed` (wiki: Batch and transactions § Retrying transaction conflicts).
 - `getBatch(client, ...descriptors)` → `Promise<{table, item}[]>` — chunked `BatchGetItem` (100/call). Accepts the same `{options: {retry}}` sentinel.
 - `getTransaction(client, ...descriptors)` → `Promise<{table, item, adapter?}[]>` — single `TransactGetItems`.
 - `backoff(from = 50, to = 20_000, finite?)` — generator of exponential-jittered delays. Defaults to AWS "stop around one minute" guidance (8 attempts).
