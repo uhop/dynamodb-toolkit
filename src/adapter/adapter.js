@@ -1715,46 +1715,48 @@ export class Adapter {
   // the two-phase idempotent put-ifNotExists → delete-src pattern per
   // item. See the rename docstring above for semantics.
   _subtreeRename(queryParams, mapFn, options) {
-    return runPaged(this.client, queryParams, options, async items => {
-      let processed = 0;
-      let skipped = 0;
-      /** @type {import('../mass/index.js').MassOpFailure[]} */
-      const failed = [];
-      /** @type {import('../mass/index.js').MassOpConflict[]} */
-      const conflicts = [];
+    return runPaged(this.client, queryParams, options, items => this._moveItems(items, mapFn));
+  }
 
-      for (const rawItem of items) {
-        const srcKey = this._restrictKey(rawItem);
-        const revived = this.hooks.revive(rawItem);
-        const mapped = mapFn(revived);
-        if (!mapped) {
-          ++skipped;
-          continue;
-        }
-        const prepared = this._prepareItem(mapped);
+  async _moveItems(items, mapFn) {
+    let processed = 0;
+    let skipped = 0;
+    /** @type {import('../mass/index.js').MassOpFailure[]} */
+    const failed = [];
+    /** @type {import('../mass/index.js').MassOpConflict[]} */
+    const conflicts = [];
 
-        const failure = await this._putMoveCopy(srcKey, prepared);
-        if (failure) {
-          failed.push(failure);
-          continue;
-        }
+    for (const rawItem of items) {
+      const srcKey = this._restrictKey(rawItem);
+      const revived = this.hooks.revive(rawItem);
+      const mapped = mapFn(revived);
+      if (!mapped) {
+        ++skipped;
+        continue;
+      }
+      const prepared = this._prepareItem(mapped);
 
-        try {
-          await this.client.send(new DeleteCommand(this._deleteAtVersion(srcKey, rawItem)));
-          ++processed;
-        } catch (err) {
-          if (isConditionFailure(err)) {
-            const undo = await this._undoMoveCopy(srcKey, prepared, err);
-            failed.push(...undo.failed);
-            conflicts.push(...undo.conflicts);
-            continue;
-          }
-          failed.push({key: srcKey, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
-        }
+      const failure = await this._putMoveCopy(srcKey, prepared);
+      if (failure) {
+        failed.push(failure);
+        continue;
       }
 
-      return {processed, skipped, failed, conflicts};
-    });
+      try {
+        await this.client.send(new DeleteCommand(this._deleteAtVersion(srcKey, rawItem)));
+        ++processed;
+      } catch (err) {
+        if (isConditionFailure(err)) {
+          const undo = await this._undoMoveCopy(srcKey, prepared, err);
+          failed.push(...undo.failed);
+          conflicts.push(...undo.conflicts);
+          continue;
+        }
+        failed.push({key: srcKey, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
+      }
+    }
+
+    return {processed, skipped, failed, conflicts};
   }
 
   async delete(key, options) {
