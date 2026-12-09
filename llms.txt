@@ -37,10 +37,11 @@ await adapter.delete({name: 'Alderaan'});
 - `dynamodb-toolkit/expressions` — `buildUpdate`, `addProjection`, `buildSearch`, `buildFilterByExample`, `buildCondition`, `buildKeyCondition`, `cleanParams`, `cloneParams`.
 - `dynamodb-toolkit/batch` — `applyBatch`, `applyTransaction`, `explainTransactionCancellation`, `getBatch`, `getTransaction`, `backoff`, `TRANSACTION_LIMIT`, `RetryOptions` type.
 - `dynamodb-toolkit/mass` — `paginateList`, `cursorList`, `iterateList`, `iterateItems`, `readList`, `readListGetItems`, `readByKeys`, `writeItems`, `deleteList`, `deleteByKeys`, `copyList`, `moveList`, `getTotal`, `encodeCursor`, `decodeCursor`, `mergeMapFn`, `MassOpOptions`/`MassOpResult`/`CursorPage` types. Deprecated aliases: `readListByKeys`, `readOrderedListByKeys`, `deleteListByKeys`, `writeList`.
-- `dynamodb-toolkit/marshalling` — `marshallDateISO` / `unmarshallDateISO` (+ `dateISO` pair), `marshallDateEpoch` / `unmarshallDateEpoch` (+ `dateEpoch` pair), `marshallMap` / `unmarshallMap`, `marshallURL` / `unmarshallURL` (+ `url` pair).- `dynamodb-toolkit/paths` — `getPath`, `setPath`, `deletePath`, `applyPatch`, `normalizeFields`, `subsetObject`.
+- `dynamodb-toolkit/marshalling` — `marshallDateISO` / `unmarshallDateISO` (+ `dateISO` pair), `marshallDateEpoch` / `unmarshallDateEpoch` (+ `dateEpoch` pair), `marshallMap` / `unmarshallMap`, `marshallURL` / `unmarshallURL` (+ `url` pair).
+- `dynamodb-toolkit/paths` — `getPath`, `setPath`, `deletePath`, `applyPatch`, `normalizeFields`, `subsetObject`.
 - `dynamodb-toolkit/rest-core` — parsers (`parseFields`, `parseSort`, `parseFilter`, `parseSearch`, `parsePatch`, `parseNames`, `parsePaging`, `parseFlag`, `parseCursor`, `parseMassOptions`, `coerceStringQuery`), builders (`buildEnvelope`, `buildMassResult`, `buildErrorBody`, `paginationLinks`, `buildListOptions`, `resolveSort`, `stripMount`, `validateWriteBody`), policy (`defaultPolicy`, `mapErrorStatus`, `mergePolicy`).
 - `dynamodb-toolkit/handler` — `createHandler`, `matchRoute`, `readJsonBody`.
-- `dynamodb-toolkit/provisioning` — `planTable`, `ensureTable`, `verifyTable`, `diffTable`, descriptor helpers (`buildDescriptorSnapshot`, `compareDescriptor`, `readDescriptor`, `writeDescriptor`), lower-level primitives (`buildCreateTableInput`, `buildAddGsiInput`, `planAddOnly`, `describeTable`, `executePlan`, `extractDeclaration`).
+- `dynamodb-toolkit/provisioning` — `planTable`, `ensureTable`, `verifyTable`, `diffTable`, descriptor helpers (`buildDescriptorSnapshot`, `compareDescriptor`, `readDescriptor`, `writeDescriptor`, `descriptorRecordKey`, `DESCRIPTOR_VERSION`), lower-level primitives (`buildCreateTableInput`, `buildAddGsiInput`, `planAddOnly`, `describeTable`, `executePlan`, `extractDeclaration`).
 - `dynamodb-toolkit` CLI — `bin/dynamodb-toolkit.js` with `plan-table <module>` / `ensure-table <module>` / `verify-table <module>` subcommands. Shipped in the tarball.
 
 ## Adapter constructor options
@@ -70,7 +71,7 @@ await adapter.delete({name: 'Alderaan'});
 
 ### Hooks
 
-- `prepare(item, isPatch?)` — pre-write transform. Built-in step adds structural key, searchable mirrors, and `typeField`, and drops `undefined` or `null` key attributes of `sparse: true` indices (`versionField` init happens in `post`). User override runs last. Patches skip structural-key recomputation.
+- `prepare(item, isPatch?)` — pre-write transform. Built-in step adds structural key, searchable mirrors, and `typeField`, and drops `undefined` or `null` key attributes of `sparse: true` indices (`versionField` init happens in `post`). User override runs last. Patches run only the `technicalPrefix` check and the mirrors.
 - `prepareKey(key, index?)` — identity default; the Adapter restricts to `keyFields`/index key schema afterwards.
 - `prepareListInput(example, index?)` — supplies `KeyConditionExpression` / `IndexName` for list ops.
 - `updateInput(input, {name, force?})` — last-chance mutation of the built SDK Command input.
@@ -109,7 +110,7 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 - `getListUnder(partialKey, options?)` → sugar for `getListByParams(buildKey(partialKey), options)`.
 - `getPage(options?, example?, index?)` → `{data, limit, cursor?}` — native `LastEvaluatedKey` paging; constant cost per page, no `total`. Pass `options.cursor` from the prior page; a filtered page may be short (even empty) and still carry a cursor.
 - `getPageByParams(params, options?)` → same page shape; skips `prepareListInput`.
-- `buildKey(values, {self?, partial?, indexName?}?, params?)` → builds `KeyConditionExpression`. Contiguous-from-start `values` keyed by `keyFields` names. Defaults to children-only `begins_with`; `{self: true}` includes self + descendants (no trailing separator); `{partial: 'Bui'}` narrows the next tier.
+- `buildKey(values, {self?, partial?, indexName?}?, params?)` → builds `KeyConditionExpression`. Contiguous-from-start `values` keyed by `keyFields` names. Defaults to children: a `begins_with` matching every descendant, the row at `values` excluded; `{self: true}` includes self + descendants (no trailing separator); `{partial: 'Bui'}` narrows the next tier.
 - `typeOf(item)` → `string | number | undefined`. Priority: `typeDiscriminator` value → `typeLabels[depth-1]` → raw depth → undefined.
 - `findIndexForSort(field)` → index name matching `sk.name === field`. Prefers LSI over GSI. Throws `NoIndexForSortField` when nothing matches.
 - `applyFilter(params, clauses)` → mutates `params`. Compiles `FilterClause[]` into expression(s), auto-promoting index-compatible clauses (one per key component; losers fall to `FilterExpression` and are listed on a non-enumerable `params.filterFallbacks` diagnostic).
@@ -398,7 +399,7 @@ Each recipe opens with the SQL-equivalent question, shows the minimal declaratio
 
 ### Subtree operations
 
-- [Querying subtrees with `buildKey`](https://github.com/uhop/dynamodb-toolkit/wiki/Recipe：-Querying-subtrees-with-buildKey) — `buildKey(values, options?)` composes three KCE shapes: children-only (default), self+descendants (`{self: true}`), narrow-prefix (`{partial: 'Dal'}`). Plus `getListUnder` sugar.
+- [Querying subtrees with `buildKey`](https://github.com/uhop/dynamodb-toolkit/wiki/Recipe：-Querying-subtrees-with-buildKey) — `buildKey(values, options?)` composes three KCE shapes: children (default, every descendant, the row at `values` excluded), self+descendants (`{self: true}`), narrow-prefix (`{partial: 'Dal'}`). Plus `getListUnder` sugar.
 - [Cascade subtree operations](https://github.com/uhop/dynamodb-toolkit/wiki/Recipe：-Cascade-subtree-operations) — `deleteAllUnder` / `cloneAllUnder[By]` / `moveAllUnder[By]` against composite `keyFields` + `relationships: {structural: true}`. Leaf-first vs root-first ordering, constructive-before-destructive, resumable.
 
 ### Concurrency and time-bounded state

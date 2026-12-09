@@ -49,7 +49,7 @@ dynamodb-toolkit/
 │   │                                #   buildKeyCondition, cleanParams, cloneParams
 │   ├── batch/                       # applyBatch, applyTransaction, explainTransactionCancellation,
 │   │                                #   getBatch, getTransaction, backoff, TRANSACTION_LIMIT
-│   ├── mass/                        # paginateList, iterateList, iterateItems, readList,
+│   ├── mass/                        # paginateList, cursorList, iterateList, iterateItems, readList,
 │   │                                #   readListGetItems, readByKeys, writeItems, deleteByKeys,
 │   │                                #   deleteList, copyList, moveList, getTotal, encodeCursor,
 │   │                                #   decodeCursor, mergeMapFn, runPaged
@@ -60,8 +60,8 @@ dynamodb-toolkit/
 │   ├── rest-core/                   # Framework-agnostic REST: parsers/, builders/, policy
 │   │                                #   Parsers: parseFields, parseSort, parseFilter (Option W),
 │   │                                #   parseSearch, parsePatch, parseNames, parsePaging,
-│   │                                #   parseFlag, coerceStringQuery
-│   │                                #   Builders: buildEnvelope, buildErrorBody, paginationLinks,
+│   │                                #   parseFlag, parseCursor, parseMassOptions, coerceStringQuery
+│   │                                #   Builders: buildEnvelope, buildMassResult, buildErrorBody, paginationLinks,
 │   │                                #   buildListOptions, resolveSort, stripMount, validateWriteBody
 │   ├── handler/                     # node:http (req, res) handler + matchRoute + readJsonBody
 │   ├── http/                        # Framework adapters (public subpaths keep short names:
@@ -76,8 +76,10 @@ dynamodb-toolkit/
 │   ├── marshalling/                 # Marshaller<TRuntime, TStored> pairs: dateISO, dateEpoch, url
 │   │                                #   + marshallMap / unmarshallMap for Map ⇔ plain object
 │   ├── provisioning/                # planTable, ensureTable, verifyTable, diffTable,
-│   │                                #   descriptor helpers (buildDescriptorSnapshot, readDescriptor, writeDescriptor),
-│   │                                #   lower-level primitives (buildCreateTableInput, planAddOnly, describeTable)
+│   │                                #   descriptor helpers (buildDescriptorSnapshot, compareDescriptor, readDescriptor,
+│   │                                #   writeDescriptor, descriptorRecordKey, DESCRIPTOR_VERSION),
+│   │                                #   lower-level primitives (buildCreateTableInput, buildAddGsiInput, planAddOnly,
+│   │                                #   describeTable, executePlan, extractDeclaration)
 │   ├── errors.js / errors.d.ts      # ToolkitError base + domain subclasses
 │   ├── raw.js / raw.d.ts            # Raw<T> bypass marker + raw() helper
 │   └── sleep.js / seq.js / random.js (+ sidecars)
@@ -160,7 +162,7 @@ Each module is independently importable via the `exports` map; consumers can use
 ### Read-path invariants
 
 - **Indirect indices** (`indices[*].indirect: true` on a keys-only GSI) — reads Query the GSI for base-table keys, then `BatchGetItem` the base table with the caller's `fields` projection. Per-call opt-out via `{ignoreIndirection: true}`.
-- **`adapter.buildKey(values, {self?, partial?}?, params?)`** — `KeyConditionExpression` builder for hierarchical queries. Default children-only; `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Composite `keyFields` + `structuralKey` required for `{self}` / `{partial}`. `{indexName}` is reserved and throws.
+- **`adapter.buildKey(values, {self?, partial?}?, params?)`** — `KeyConditionExpression` builder for hierarchical queries. Default children (every descendant, the row at `values` excluded); `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Composite `keyFields` + `structuralKey` required for `{self}` / `{partial}`. `{indexName}` is reserved and throws.
 - **`Raw<T>`** is the bypass marker. On writes a `Raw<T>` skips built-in prepare + user `prepare` + `validateItem`. On reads with `{reviveItems: false}`, results come back wrapped in `Raw<T>`.
 
 ### Errors

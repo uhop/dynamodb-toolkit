@@ -744,7 +744,7 @@ export class Adapter {
       return buildKeyCondition({name: this.structuralKey.name, value: base, kind: 'prefix', pkName, pkValue}, params);
     }
 
-    // Default: children only. begins_with on `base|` (trailing separator).
+    // Default: every descendant, not only the next tier; the trailing separator excludes self.
     return buildKeyCondition({name: this.structuralKey.name, value: base + sep, kind: 'prefix', pkName, pkValue}, params);
   }
 

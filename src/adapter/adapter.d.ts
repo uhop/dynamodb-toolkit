@@ -719,7 +719,8 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * must also be missing). At least the partition keyField is required.
    *
    * Behaviour on composite `keyFields` (requires `structuralKey`):
-   * - Default — `begins_with(structuralKey, "TX|Dallas|")`, children only.
+   * - Default — `begins_with(structuralKey, "TX|Dallas|")`: every
+   *   descendant, not only the next tier; the row at the key excluded.
    * - `{partial: 'Bui'}` — `begins_with(structuralKey, "TX|Dallas|Bui")`,
    *   narrowed to items whose next tier starts with `Bui`.
    * - `{self: true}` — `begins_with(structuralKey, "TX|Dallas")`, no
