@@ -293,12 +293,16 @@ export interface GetOptions {
   consistent?: boolean;
   /** When `false`, return the raw item wrapped in `Raw<T>` instead of running `revive`. */
   reviveItems?: boolean;
-  /** Skip the indirect-index second-hop even if the index is configured as indirect. */
-  ignoreIndirection?: boolean;
-  /** Extra DynamoDB input merged into the Command (e.g. `IndexName`, `ConsistentRead`). */
+  /** Extra DynamoDB input merged into the Command (e.g. `ReturnConsumedCapacity`). */
   params?: Record<string, unknown>;
   /** Retry policy override for `BatchGetItem`-backed reads (`getByKeys`). Defaults to the adapter's `retry`. */
   retry?: RetryOptions;
+}
+
+/** Options for `getByIndex`. */
+export interface GetByIndexOptions extends GetOptions {
+  /** On an indirect index, return the index's projection without reading the base table. */
+  ignoreIndirection?: boolean;
 }
 
 /** Options for `post`. */
@@ -411,8 +415,6 @@ export interface CloneOptions {
   params?: Record<string, unknown>;
   /** When `false`, the source read returns `Raw<T>`. */
   reviveItems?: boolean;
-  /** Skip the indirect-index second-hop on the source read. */
-  ignoreIndirection?: boolean;
 }
 
 /** Options for `move`. Same shape as {@link CloneOptions}. */
@@ -790,12 +792,12 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
   // --- Reads ---
 
   /**
-   * Fetch a single item by key. With an indirect-index hit, automatically
-   * performs a second-hop BatchGet against the base table.
+   * Fetch a single item by its primary key (`GetItem`). To find a row by an
+   * index key, use {@link Adapter.getByIndex}.
    *
    * @param key The item's key (wrap in `raw(...)` to skip `prepareKey`).
    * @param fields Optional projection spec.
-   * @param options Consistency / revive / indirection / extra params.
+   * @param options Consistency / revive / extra params.
    * @returns The item, or `undefined` on miss.
    */
   getByKey(key: TKey | Raw<TKey>, fields?: string | string[] | null, options?: GetOptions): Promise<TItem | undefined>;
@@ -803,18 +805,35 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
   /**
    * Fetch multiple items by key via `BatchGetItem`. Bulk-individual read — the
    * caller supplies the set and the order; the result is length-preserving
-   * with `undefined` at positions whose key had no matching item. With an
-   * indirect-index hit, automatically performs a second-hop BatchGet against
-   * the base table.
+   * with `undefined` at positions whose key had no matching item. Primary
+   * keys only.
    *
    * @param keys Keys to fetch, in the desired result order.
    * @param fields Optional projection spec.
-   * @param options Consistency / revive / indirection / extra params.
+   * @param options Consistency / revive / extra params.
    * @returns Array aligned 1:1 with `keys` — `result[i]` is the revived item
    *   for `keys[i]`, or `undefined` when that key had no matching item.
    *   Callers who want a compact array call `.filter(Boolean)` themselves.
    */
   getByKeys(keys: (TKey | Raw<TKey>)[], fields?: string | string[] | null, options?: GetOptions): Promise<(TItem | undefined)[]>;
+
+  /**
+   * Find the one row whose index key matches (`findOne` over an index): a
+   * `Query` on the index with `Limit: 2`, then, for an indirect index, a
+   * `GetItem` on the base table. DynamoDB does not enforce uniqueness on an
+   * index key, so two matches throw `IndexKeyNotUnique`; read them all with
+   * {@link Adapter.getListByParams}. A GSI read is eventually consistent:
+   * `consistent` applies to the read that returns the row (the base-table
+   * `GetItem` of an indirect index, or an LSI `Query`), and is rejected on a
+   * fully projected GSI.
+   *
+   * @param indexName An index declared in `options.indices` with its key.
+   * @param key The index key: its partition key, and its sort key when given.
+   * @param fields Optional projection spec.
+   * @param options Consistency / revive / indirection / extra `Query` params.
+   * @returns The item, or `undefined` when no row matches.
+   */
+  getByIndex(indexName: string, key: Record<string, unknown>, fields?: string | string[] | null, options?: GetByIndexOptions): Promise<TItem | undefined>;
 
   /**
    * Paginated list of items, built via the `prepareListInput` hook.

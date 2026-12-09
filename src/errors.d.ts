@@ -56,6 +56,13 @@ export class CascadeNotDeclared extends ToolkitError {
   constructor(operation: string);
 }
 
+/** `getByIndex` found more than one item under the index key: DynamoDB does not enforce uniqueness on one. */
+export class IndexKeyNotUnique extends ToolkitError {
+  indexName: string;
+  key: Record<string, unknown>;
+  constructor(indexName: string, key: Record<string, unknown>);
+}
+
 /** `verifyTable({throwOnMismatch: true})` detected drift. Carries the structured diffs. */
 export class TableVerificationFailed extends ToolkitError {
   tableName: string;

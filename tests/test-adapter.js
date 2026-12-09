@@ -647,40 +647,111 @@ test('hooks: prepare skipped for Raw items', async t => {
   t.deepEqual(sent[0].input.Item, {name: 'Bare'});
 });
 
-// --- indirect indices ---
+// --- getByIndex ---
 
-test('getByKey: indirect index does second-hop GetCommand', async t => {
-  const sent = [];
-  const {adapter} = makeAdapter(
-    async cmd => {
-      sent.push(cmd);
-      // first hop: GSI returns the base table key only
-      if (sent.length === 1) return {Item: {name: 'Hoth'}};
-      // second hop: base table returns full item
-      return {Item: {name: 'Hoth', climate: 'frozen', diameter: '7200'}};
+const indexedAdapter = handler =>
+  makeAdapter(handler, {
+    indices: {
+      'by-email': {type: 'gsi', pk: 'email', projection: 'keys-only', indirect: true},
+      'by-handle': {type: 'gsi', pk: 'handle'},
+      'by-planet-day': {type: 'gsi', pk: 'planet', sk: {name: 'day', type: 'number'}},
+      'by-size': {type: 'lsi', sk: {name: 'size', type: 'number'}}
     },
-    {indirectIndices: {'climate-index': 1}}
-  );
+    indirectIndices: {legacy: 1}
+  });
 
-  const item = await adapter.getByKey({climate: 'frozen'}, undefined, {params: {IndexName: 'climate-index'}});
-  t.equal(sent.length, 2, 'two GetCommands');
-  t.equal(sent[0].input.IndexName, 'climate-index', 'first uses index');
-  t.notOk(sent[1].input.IndexName, 'second hits base table');
-  t.equal(item.diameter, '7200', 'base-table fields present');
+const getByIndexError = async run => {
+  try {
+    await run();
+    return undefined;
+  } catch (err) {
+    return err;
+  }
+};
+
+test('getByIndex: an indirect index reads the base table for the row', async t => {
+  const sent = [];
+  const {adapter} = indexedAdapter(async cmd => {
+    sent.push(cmd);
+    if (cmd.constructor.name === 'QueryCommand') return {Items: [{name: 'Hoth', email: 'h@x'}]};
+    return {Item: {name: 'Hoth', email: 'h@x', climate: 'frozen'}};
+  });
+  const item = await adapter.getByIndex('by-email', {email: 'h@x'}, ['climate'], {consistent: true});
+  t.deepEqual(item, {climate: 'frozen'}, 'the row from the base table, projected');
+  t.equal(sent[0].constructor.name, 'QueryCommand');
+  t.equal(sent[0].input.IndexName, 'by-email');
+  t.equal(sent[0].input.Limit, 2, 'enough to see a second match');
+  t.ok(Object.values(sent[0].input.ExpressionAttributeValues).includes('h@x'), 'keyed on the email');
+  t.equal(sent[1].constructor.name, 'GetCommand');
+  t.deepEqual(sent[1].input.Key, {name: 'Hoth'});
+  t.equal(sent[1].input.IndexName, undefined, 'base table');
+  t.ok(sent[1].input.ProjectionExpression, 'fields on the base read');
+  t.equal(sent[1].input.ConsistentRead, true, 'consistent applies to the base read');
 });
 
-test('getByKey: ignoreIndirection skips second-hop', async t => {
+test('getByIndex: a fully projected index answers in one Query, raw params merged', async t => {
   const sent = [];
-  const {adapter} = makeAdapter(
-    async cmd => {
-      sent.push(cmd);
-      return {Item: {name: 'Hoth'}};
-    },
-    {indirectIndices: {'climate-index': 1}}
-  );
+  const {adapter} = indexedAdapter(async cmd => {
+    sent.push(cmd);
+    return {Items: [{name: 'Hoth', handle: 'hoth'}]};
+  });
+  const item = await adapter.getByIndex('by-handle', {handle: 'hoth'}, undefined, {params: {ReturnConsumedCapacity: 'TOTAL'}});
+  t.equal(sent.length, 1);
+  t.equal(sent[0].input.ReturnConsumedCapacity, 'TOTAL');
+  t.deepEqual(item, {name: 'Hoth', handle: 'hoth'});
+});
 
-  await adapter.getByKey({climate: 'frozen'}, undefined, {params: {IndexName: 'climate-index'}, ignoreIndirection: true});
-  t.equal(sent.length, 1, 'only one call');
+test('getByIndex: no match is undefined, without a second read', async t => {
+  const sent = [];
+  const {adapter} = indexedAdapter(async cmd => {
+    sent.push(cmd);
+    return {Items: []};
+  });
+  t.equal(await adapter.getByIndex('by-email', {email: 'none@x'}), undefined);
+  t.equal(sent.length, 1);
+});
+
+test('getByIndex: two matches throw IndexKeyNotUnique', async t => {
+  const {adapter} = indexedAdapter(async () => ({Items: [{name: 'A'}, {name: 'B'}]}));
+  const err = await getByIndexError(() => adapter.getByIndex('by-email', {email: 'shared@x'}));
+  t.equal(err?.name, 'IndexKeyNotUnique');
+  t.equal(err.indexName, 'by-email');
+  t.deepEqual(err.key, {email: 'shared@x'});
+});
+
+test('getByIndex: a sort key in the key narrows the Query', async t => {
+  const sent = [];
+  const {adapter} = indexedAdapter(async cmd => {
+    sent.push(cmd);
+    return {Items: [{name: 'Hoth'}]};
+  });
+  await adapter.getByIndex('by-planet-day', {planet: 'Hoth', day: 3});
+  const {KeyConditionExpression: kce, ExpressionAttributeValues: values} = sent[0].input;
+  t.matchString(kce, / AND /, 'pk and sk');
+  t.ok(Object.values(values).includes(3), 'day keyed');
+});
+
+test('getByIndex: an LSI uses the table partition key and takes consistent', async t => {
+  const sent = [];
+  const {adapter} = indexedAdapter(async cmd => {
+    sent.push(cmd);
+    return {Items: [{name: 'Hoth', size: 7}]};
+  });
+  await adapter.getByIndex('by-size', {name: 'Hoth', size: 7}, undefined, {consistent: true});
+  t.ok(Object.values(sent[0].input.ExpressionAttributeNames).includes('name'), 'table pk');
+  t.equal(sent[0].input.ConsistentRead, true);
+});
+
+test('getByIndex: consistent on a GSI is rejected', async t => {
+  const {adapter} = indexedAdapter(async () => ({Items: []}));
+  const err = await getByIndexError(() => adapter.getByIndex('by-handle', {handle: 'x'}, undefined, {consistent: true}));
+  t.equal(err?.name, 'ConsistentReadOnGSIRejected');
+});
+
+test('getByIndex: an index with no declared key is a TypeError', async t => {
+  const {adapter} = indexedAdapter(async () => ({Items: []}));
+  const err = await getByIndexError(() => adapter.getByIndex('legacy', {x: 1}));
+  t.ok(err instanceof TypeError);
 });
 
 // --- mass operations ---

@@ -48,7 +48,7 @@ Every module is an independent entry in the `package.json` `exports` map, import
 
 ## Read path
 
-- **Indirect indices** — a keys-only GSI with `indirect: true` Queries the GSI for base-table keys, then `BatchGetItem`s the base table with the caller's `fields` projection. Per-call opt-out via `{ignoreIndirection: true}`.
+- **Indirect indices** — a keys-only GSI with `indirect: true` Queries the GSI for base-table keys, then `BatchGetItem`s the base table with the caller's `fields` projection; `getByIndex` does the same for one row. Per-call opt-out via `{ignoreIndirection: true}`. `getByKey*` read primary keys only.
 - **`adapter.buildKey(values, {self?, partial?}?, params?)`** — `KeyConditionExpression` builder for hierarchical queries. Default children (every descendant, the row at `values` excluded); `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Requires composite `keyFields` + `structuralKey` for `{self}` / `{partial}`.
 - **`Raw<T>`** is the bypass marker. On writes it skips built-in prepare + user `prepare` + `validateItem`; on reads with `{reviveItems: false}`, results come back wrapped in `Raw<T>`.
 
@@ -68,7 +68,7 @@ User hooks compose **around** the built-in steps — the built-in runs first, th
 
 ## Errors
 
-All domain errors extend `ToolkitError` (which extends `Error`); `err.name` matches the class name for non-`instanceof` discrimination, and some carry `.status` to short-circuit the REST handler's error mapping. The set: `ConsistentReadOnGSIRejected`, `NoIndexForSortField`, `BadFilterField`, `BadFilterOp`, `KeyFieldChanged`, `CreatedAtFieldNotDeclared`, `CascadeNotDeclared`, `TableVerificationFailed`, `TransactionLimitExceededError`.
+All domain errors extend `ToolkitError` (which extends `Error`); `err.name` matches the class name for non-`instanceof` discrimination, and some carry `.status` to short-circuit the REST handler's error mapping. The set: `ConsistentReadOnGSIRejected`, `NoIndexForSortField`, `BadFilterField`, `BadFilterOp`, `KeyFieldChanged`, `CreatedAtFieldNotDeclared`, `CascadeNotDeclared`, `IndexKeyNotUnique`, `TableVerificationFailed`, `TransactionLimitExceededError`.
 
 ## Layout
 

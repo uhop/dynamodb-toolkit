@@ -120,7 +120,8 @@ Hooks live in `this.hooks`. User overrides via `options.hooks` merge over the de
 
 ### 1.5 CRUD reads
 
-- `await adapter.getByKey(key, fields?, options?)` — options: `{consistent?, reviveItems?, ignoreIndirection?, params?}`. Returns `TItem | undefined`. Indirect-index hits trigger a second-hop `GetItem` against the base table.
+- `await adapter.getByKey(key, fields?, options?)` — options: `{consistent?, reviveItems?, params?}`. Returns `TItem | undefined`. Primary key only (`GetItem` cannot read an index).
+- `await adapter.getByIndex(indexName, key, fields?, options?)` — `findOne` over a declared index: a `Query` with `Limit: 2` keyed on the index's pk (and its sk when `key` carries it), then, for an indirect index, a `GetItem` on the base table with `fields`. Returns the row or `undefined`; two matches throw `IndexKeyNotUnique` (DynamoDB keeps no uniqueness on an index key; read them all with `getListByParams`). A GSI read is eventually consistent: `consistent` goes to the read that returns the row (the base `GetItem` of an indirect index, an LSI `Query`) and is rejected on a fully projected GSI. Options: `{consistent?, reviveItems?, ignoreIndirection?, params?}`, `params` merged into the `Query`. An index from the legacy `indirectIndices` map has no declared key: a `TypeError`.
 - `await adapter.getByKeys(keys, fields?, options?)` — length-preserving; `result[i]` is the revived item for `keys[i]` or `undefined` on miss. Callers filter `Boolean` if they want compact results. `BatchGetItem` with `UnprocessedKeys` retry.
 - `await adapter.getList(options?, example?, index?)` — `example` fed to `prepareListInput`. Returns `{data, offset, limit, total?}`. `options.sort` auto-resolves to an index via `findIndexForSort` unless an explicit `index` argument is passed.
 - `await adapter.getListByParams(params, options?)` — skips `prepareListInput`; `params` is the prepared Query/Scan input.
@@ -164,7 +165,7 @@ Every single write funnels through `dispatchWrite(client, batch, checks)` (`src/
 - `await adapter.patch(key, patch, options?)` — options: `{delete?, separator?, arrayOps?, conditions?, expectedVersion?, params?, returnFailedItem?}`. Key fields auto-stripped from `patch`. With `versionField`: default conditions on `attribute_exists(<pk>)` when `expectedVersion` is omitted; conditions on `<versionField> = :expectedVersion` when supplied. UpdateExpression always `ADD <versionField> :1` when the field is declared.
 - `await adapter.edit(key, mapFn, options?)` — read → mapFn(revived) → shallow diff → `UpdateItem`. Returns the revived new item on success; `undefined` when the source is missing or `mapFn` returns falsy. Options: `{readFields?, conditions?, allowKeyChange?, params?, returnFailedItem?}`. Throws `KeyFieldChanged` when the diff touches a keyField without `allowKeyChange: true`; with the flag, auto-promotes to a `move` transaction. Unchanged items short-circuit (no WCU spent).
 - `await adapter.delete(key, options?)` — options: `{conditions?, expectedVersion?, params?, returnFailedItem?}`. Idempotent without conditions. With `versionField` + `expectedVersion`, conditions on `<versionField> = :expectedVersion`.
-- `await adapter.clone(key, mapFn?, options?)` — read → mapFn → post (or `put({force})` with `options.force`). Returns the cloned item or `undefined` on source miss. Options: `{force?, params?, reviveItems?, ignoreIndirection?}`.
+- `await adapter.clone(key, mapFn?, options?)` — read → mapFn → post (or `put({force})` with `options.force`). Returns the cloned item or `undefined` on source miss. Options: `{force?, params?, reviveItems?}`.
 - `await adapter.move(key, mapFn?, options?)` — read → mapFn → put-dst + delete-src bundled into a `TransactWriteItems`. Returns the moved item or `undefined`. Same options as `clone`.
 
 **`returnFailedItem: true`** sets `ReturnValuesOnConditionCheckFailure: 'ALL_OLD'` on the underlying request. Thrown `ConditionalCheckFailedException.Item` carries the colliding item. Inside auto-upgraded transactions, the matching `TransactionCanceledException.CancellationReasons[i].Item` is populated — pair with `explainTransactionCancellation` (§3) to surface the failing descriptor + pre-existing item in one call.
@@ -261,12 +262,12 @@ new Adapter({
 });
 ```
 
-`getByKey({climate: 'frozen'}, undefined, {params: {IndexName: 'climate-index'}})` does:
+`getByIndex('climate-index', {climate: 'frozen'})` does:
 
-1. `GetItem` against the GSI → extracts the base-table key.
+1. `Query` on the GSI with `Limit: 2` → the base-table key (two rows throw `IndexKeyNotUnique`).
 2. `GetItem` against the base table → full record.
 
-`getByKeys` / `getList` / `getListByParams` also second-hop via `readByKeys`. Pass `{ignoreIndirection: true}` to skip.
+`getList` / `getListByParams` / `getPage[ByParams]` also second-hop, via `readByKeys`. Pass `{ignoreIndirection: true}` to skip. `getByKey` / `getByKeys` read primary keys only.
 
 Legacy `indirectIndices: {'name-of-gsi': 1}` is still accepted — normalised into `indices['name-of-gsi'] = {type: 'gsi', indirect: true, projection: 'keys-only'}`.
 
@@ -834,6 +835,7 @@ class BadFilterOp extends ToolkitError { field: string; op: string; }
 class KeyFieldChanged extends ToolkitError { fields: string[]; }
 class CreatedAtFieldNotDeclared extends ToolkitError { }
 class CascadeNotDeclared extends ToolkitError { operation: string; }
+class IndexKeyNotUnique extends ToolkitError { indexName: string; key: Record<string, unknown>; }
 class TableVerificationFailed extends ToolkitError {
   tableName: string;
   diffs: Array<{path, severity, expected, actual}>;

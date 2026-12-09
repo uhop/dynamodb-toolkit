@@ -254,3 +254,61 @@ test('e2e: checkConsistency triggers TransactWriteItems', async t => {
 
   await ctx.adapter.delete({name: 'Child1'});
 });
+
+// --- getByIndex: a row by an alternate key ---
+
+test('e2e: getByIndex finds a row through a keys-only and a full-projection GSI', async t => {
+  if (skipIfNoDocker(t)) return;
+  const table = 'users-' + Math.random().toString(36).slice(2, 8);
+  await ctx.client.send(
+    new CreateTableCommand({
+      TableName: table,
+      BillingMode: 'PAY_PER_REQUEST',
+      KeySchema: [{AttributeName: 'id', KeyType: 'HASH'}],
+      AttributeDefinitions: [
+        {AttributeName: 'id', AttributeType: 'S'},
+        {AttributeName: 'email', AttributeType: 'S'},
+        {AttributeName: 'handle', AttributeType: 'S'}
+      ],
+      GlobalSecondaryIndexes: [
+        {IndexName: 'by-email', KeySchema: [{AttributeName: 'email', KeyType: 'HASH'}], Projection: {ProjectionType: 'KEYS_ONLY'}},
+        {IndexName: 'by-handle', KeySchema: [{AttributeName: 'handle', KeyType: 'HASH'}], Projection: {ProjectionType: 'ALL'}}
+      ]
+    })
+  );
+  try {
+    const users = new Adapter({
+      client: ctx.docClient,
+      table,
+      keyFields: ['id'],
+      indices: {
+        'by-email': {type: 'gsi', pk: 'email', projection: 'keys-only', indirect: true},
+        'by-handle': {type: 'gsi', pk: 'handle'}
+      }
+    });
+    await users.putItems([
+      {id: 'u1', email: 'ann@example.com', handle: 'ann', city: 'Austin'},
+      {id: 'u2', email: 'bob@example.com', handle: 'bob', city: 'Boston'},
+      {id: 'u3', email: 'shared@example.com', handle: 'cy', city: 'Chicago'},
+      {id: 'u4', email: 'shared@example.com', handle: 'di', city: 'Denver'}
+    ]);
+
+    const ann = await users.getByIndex('by-email', {email: 'ann@example.com'});
+    t.deepEqual(ann, {id: 'u1', email: 'ann@example.com', handle: 'ann', city: 'Austin'}, 'keys-only index: the whole row from the base table');
+    const bob = await users.getByIndex('by-email', {email: 'bob@example.com'}, ['city']);
+    t.deepEqual(bob, {city: 'Boston'}, 'fields apply to the base-table read');
+    const cy = await users.getByIndex('by-handle', {handle: 'cy'});
+    t.equal(cy.city, 'Chicago', 'full-projection index: one read');
+    t.equal(await users.getByIndex('by-email', {email: 'nobody@example.com'}), undefined, 'no match');
+
+    let err;
+    try {
+      await users.getByIndex('by-email', {email: 'shared@example.com'});
+    } catch (e) {
+      err = e;
+    }
+    t.equal(err?.name, 'IndexKeyNotUnique', 'two rows share the email');
+  } finally {
+    await ctx.client.send(new DeleteTableCommand({TableName: table}));
+  }
+});

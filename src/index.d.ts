@@ -14,6 +14,7 @@ export {
   Adapter,
   type AdapterOptions,
   type GetOptions,
+  type GetByIndexOptions,
   type PutOptions,
   type PatchOptions,
   type DeleteOptions,
@@ -35,6 +36,7 @@ export {
   KeyFieldChanged,
   CreatedAtFieldNotDeclared,
   CascadeNotDeclared,
+  IndexKeyNotUnique,
   TableVerificationFailed
 } from './errors.js';
 

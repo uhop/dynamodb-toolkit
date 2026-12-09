@@ -33,7 +33,7 @@ await adapter.delete({name: 'Alderaan'});
 
 ## Sub-exports
 
-- `dynamodb-toolkit` — `Adapter`, `Raw`, `raw()`, `stampCreatedAtISO`, `stampCreatedAtEpoch`, error classes (`ToolkitError`, `ConsistentReadOnGSIRejected`, `NoIndexForSortField`, `BadFilterField`, `BadFilterOp`, `KeyFieldChanged`, `CreatedAtFieldNotDeclared`, `CascadeNotDeclared`, `TableVerificationFailed`, `TransactionLimitExceededError`), bare helpers (`sleep`, `seq`, `random`), type re-exports.
+- `dynamodb-toolkit` — `Adapter`, `Raw`, `raw()`, `stampCreatedAtISO`, `stampCreatedAtEpoch`, error classes (`ToolkitError`, `ConsistentReadOnGSIRejected`, `NoIndexForSortField`, `BadFilterField`, `BadFilterOp`, `KeyFieldChanged`, `CreatedAtFieldNotDeclared`, `CascadeNotDeclared`, `IndexKeyNotUnique`, `TableVerificationFailed`, `TransactionLimitExceededError`), bare helpers (`sleep`, `seq`, `random`), type re-exports.
 - `dynamodb-toolkit/expressions` — `buildUpdate`, `addProjection`, `buildSearch`, `buildFilterByExample`, `buildCondition`, `buildKeyCondition`, `cleanParams`, `cloneParams`.
 - `dynamodb-toolkit/batch` — `applyBatch`, `applyTransaction`, `explainTransactionCancellation`, `getBatch`, `getTransaction`, `backoff`, `TRANSACTION_LIMIT`, `RetryOptions` type.
 - `dynamodb-toolkit/mass` — `paginateList`, `cursorList`, `iterateList`, `iterateItems`, `readList`, `readListGetItems`, `readByKeys`, `writeItems`, `deleteList`, `deleteByKeys`, `copyList`, `moveList`, `getTotal`, `encodeCursor`, `decodeCursor`, `mergeMapFn`, `MassOpOptions`/`MassOpResult`/`CursorPage` types. Deprecated aliases: `readListByKeys`, `readOrderedListByKeys`, `deleteListByKeys`, `writeList`.
@@ -103,7 +103,8 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 ## Adapter methods
 
 ### Reads
-- `getByKey(key, fields?, options?)` → `TItem | undefined`. `options`: `{consistent, reviveItems, ignoreIndirection, params}`.
+- `getByKey(key, fields?, options?)` → `TItem | undefined`. Primary key only. `options`: `{consistent, reviveItems, params}`.
+- `getByIndex(indexName, key, fields?, options?)` → `TItem | undefined`. `findOne` over an index: a `Query` with `Limit: 2` on a declared index (its pk, and its sk when `key` has it), then a base-table `GetItem` for an indirect index. Throws `IndexKeyNotUnique` when two rows match (DynamoDB keeps no uniqueness on an index key). A GSI read is eventually consistent; `consistent` applies to the read that returns the row. `options`: `{consistent, reviveItems, ignoreIndirection, params}`.
 - `getByKeys(keys, fields?, options?)` → `(TItem | undefined)[]` — length-preserving; `undefined` at missing positions.
 - `getList(options?, example?, index?)` → `{data, offset, limit, total?}`.
 - `getListByParams(params, options?)` → same envelope; skips `prepareListInput`.
@@ -122,7 +123,7 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 - `patch(key, patch, {delete?, separator?, arrayOps?, conditions?, expectedVersion?, params?, returnFailedItem?}?)` — partial update; key fields auto-stripped from patch.
 - `edit(key, mapFn, {readFields?, conditions?, allowKeyChange?, params?, returnFailedItem?}?)` → revived new item or `undefined` — read → mapFn → shallow diff → UpdateItem. Throws `KeyFieldChanged` on key mutation unless `allowKeyChange`.
 - `delete(key, {conditions?, expectedVersion?, params?, returnFailedItem?}?)` — idempotent without conditions.
-- `clone(key, mapFn?, {force?, params?, reviveItems?, ignoreIndirection?}?)` → written item or `undefined`.
+- `clone(key, mapFn?, {force?, params?, reviveItems?}?)` → written item or `undefined`.
 - `move(key, mapFn?, options?)` → written item or `undefined` — clone + delete in one `TransactWriteItems`.
 
 ### Writes — mass (resumable list-op variants return `MassOpResult`)
@@ -381,6 +382,7 @@ All extend `ToolkitError` (which extends `Error`). `err.name` matches the class 
 | `KeyFieldChanged` | `fields` | `edit()` mapFn touched a keyField without `{allowKeyChange: true}`. |
 | `CreatedAtFieldNotDeclared` | — | `asOf` used without `createdAtField` declared. |
 | `CascadeNotDeclared` | `operation` | Cascade primitive called without `relationships.structural`. |
+| `IndexKeyNotUnique` | `indexName`, `key` | `getByIndex` found more than one row under the index key. |
 | `TableVerificationFailed` | `tableName`, `diffs` | `verifyTable({throwOnMismatch})` detected drift. |
 | `TransactionLimitExceededError` | `count`, `limit` | Combined `TransactWriteItems` actions > 100. |
 
@@ -408,6 +410,7 @@ Each recipe opens with the SQL-equivalent question, shows the minimal declaratio
 
 ### Index design and storage cost
 
+- [Find a row by an alternate key](https://github.com/uhop/dynamodb-toolkit/wiki/Recipe：-Find-a-row-by-an-alternate-key) — `getByIndex` over a GSI (no uniqueness, eventual consistency, `IndexKeyNotUnique` on two rows), or a uniqueness record claimed in the same transaction via `checkConsistency`.
 - [Keys-only GSI with runtime projection](https://github.com/uhop/dynamodb-toolkit/wiki/Recipe：-Keys-only-GSI-with-runtime-projection) — `projection: 'keys-only'` + `indirect: true`. GSI Query for keys → `BatchGetItem` for per-call projection. Cost tables comparing `all` / `keys-only` / `INCLUDE` at real item sizes.
 
 ### REST query surface

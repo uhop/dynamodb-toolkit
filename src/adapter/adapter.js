@@ -1,7 +1,7 @@
 // @ts-self-types="./adapter.d.ts"
 // Adapter — composition root tying expressions, batch, mass, paths, and hooks together.
 
-import {GetCommand, PutCommand, DeleteCommand} from '@aws-sdk/lib-dynamodb';
+import {GetCommand, PutCommand, DeleteCommand, QueryCommand} from '@aws-sdk/lib-dynamodb';
 
 import {Raw} from '../raw.js';
 import {addProjection} from '../expressions/projection.js';
@@ -33,7 +33,8 @@ import {
   BadFilterOp,
   KeyFieldChanged,
   CreatedAtFieldNotDeclared,
-  CascadeNotDeclared
+  CascadeNotDeclared,
+  IndexKeyNotUnique
 } from '../errors.js';
 
 const MOVE_CHUNK = 12;
@@ -1768,63 +1769,46 @@ export class Adapter {
   // --- reads ---
 
   async getByKey(key, fields, options) {
-    const params = withConsistentRead(options?.params, options);
-    const isIndirect = this._isIndirect(params, options);
-    const activeFields = isIndirect ? this.primaryKeyAttrs : fields;
-    const batch = await this.makeGet(key, activeFields, params);
-
-    let data = await this.client.send(new GetCommand(batch.params));
-    if (!data.Item) return undefined;
-
-    if (isIndirect) {
-      const indirectParams = params ? cloneParams(params) : {};
-      delete indirectParams.IndexName;
-      const indirectBatch = await this.makeGet(new Raw(this._restrictKey(data.Item)), fields, indirectParams);
-      data = await this.client.send(new GetCommand(indirectBatch.params));
-      if (!data.Item) return undefined;
-    }
-
+    const batch = await this.makeGet(key, fields, withConsistentRead(options?.params, options));
+    const data = await this.client.send(new GetCommand(batch.params));
     return this._reviveOne(data.Item, fields, options);
   }
 
   async getByKeys(keys, fields, options) {
-    const params = withConsistentRead(options?.params, options);
-    const isIndirect = this._isIndirect(params, options);
-    const activeFields = isIndirect ? this.primaryKeyAttrs : fields;
+    let params = this._cloneParams(withConsistentRead(options?.params, options));
+    if (fields) params = addProjection(params, fields, this.projectionFieldMap, true);
+    const dynamoKeys = keys.map(k => this._toKey(k));
+    const items = await readByKeys(this.client, this.table, dynamoKeys, cleanParams(params), options?.retry ?? this.retry);
+    // Length-preserving: `undefined` where a key had no item.
+    return items.map(item => this._reviveOne(item, fields, options));
+  }
 
-    let activeParams = this._cloneParams(params);
-    if (activeFields) activeParams = addProjection(activeParams, activeFields, this.projectionFieldMap, true);
-    activeParams = cleanParams(activeParams);
-    const dynamoKeys = keys.map(k => this._toKey(k, activeParams.IndexName));
+  // Limit 2 tells one match from several: DynamoDB keeps no uniqueness on an
+  // index key. `consistent` goes to the read that returns the row.
+  async getByIndex(indexName, key, fields, options) {
+    const spec = this.indices[indexName];
+    const pk = spec?.type === 'lsi' ? this.keyFields[0] : spec?.pk;
+    if (!pk) throw new TypeError(`getByIndex: declare the key of index '${indexName}' in options.indices`);
+    const indirect = spec.indirect && !options?.ignoreIndirection;
 
-    let items = await readByKeys(this.client, this.table, dynamoKeys, activeParams, options?.retry ?? this.retry);
-
-    if (isIndirect && items.some(Boolean)) {
-      let indirectParams = this._cloneParams(params);
-      delete indirectParams.IndexName;
-      if (fields) indirectParams = addProjection(indirectParams, fields, this.projectionFieldMap, true);
-      indirectParams = cleanParams(indirectParams);
-      // Second-hop BatchGet against the base table. Only the items that the
-      // first-hop GSI Query found have keys to chase; misses stay misses and
-      // the position alignment with the caller's original `keys` is preserved.
-      const foundIndexes = [];
-      const foundKeys = [];
-      items.forEach((item, i) => {
-        if (item) {
-          foundIndexes.push(i);
-          foundKeys.push(this._restrictKey(item));
-        }
-      });
-      const fetched = await readByKeys(this.client, this.table, foundKeys, indirectParams, options?.retry ?? this.retry);
-      const remapped = new Array(items.length).fill(undefined);
-      foundIndexes.forEach((i, j) => (remapped[i] = fetched[j]));
-      items = remapped;
+    let params = {...options?.params, TableName: this.table, IndexName: indexName};
+    if (!indirect) {
+      params = withConsistentRead(params, options);
+      this._checkConsistentRead(params);
+      if (fields) params = addProjection(params, fields, this.projectionFieldMap, true);
     }
+    const sk = spec.sk;
+    params =
+      sk && key[sk.name] !== undefined
+        ? buildKeyCondition({name: sk.name, value: key[sk.name], kind: 'exact', pkName: pk.name, pkValue: key[pk.name]}, params)
+        : buildKeyCondition({name: pk.name, value: key[pk.name], kind: 'exact'}, params);
+    params.Limit = 2;
 
-    // Length-preserving: `result[i]` corresponds to `keys[i]` — `undefined` at
-    // missing positions (per the bulk-individual-read contract). Callers who
-    // want a compact array call `.filter(Boolean)` themselves.
-    return items.map(item => (item ? this._reviveOne(item, fields, options) : undefined));
+    const data = await this.client.send(new QueryCommand(cleanParams(params)));
+    const [item, other] = data.Items || [];
+    if (other) throw new IndexKeyNotUnique(indexName, key);
+    if (!indirect || !item) return this._reviveOne(item, fields, options);
+    return this.getByKey(new Raw(this._restrictKey(item)), fields, {consistent: options?.consistent, reviveItems: options?.reviveItems});
   }
 
   async getList(options, example, index) {

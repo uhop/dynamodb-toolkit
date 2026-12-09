@@ -17,5 +17,6 @@ export {
   KeyFieldChanged,
   CreatedAtFieldNotDeclared,
   CascadeNotDeclared,
+  IndexKeyNotUnique,
   TableVerificationFailed
 } from './errors.js';

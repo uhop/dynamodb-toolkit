@@ -66,6 +66,16 @@ export class CascadeNotDeclared extends ToolkitError {
   }
 }
 
+export class IndexKeyNotUnique extends ToolkitError {
+  constructor(indexName, key) {
+    super(
+      `getByIndex: more than one item under index '${indexName}' matches the key. DynamoDB does not enforce uniqueness on an index key; read them all with getListByParams.`
+    );
+    this.indexName = indexName;
+    this.key = key;
+  }
+}
+
 export class TableVerificationFailed extends ToolkitError {
   constructor(tableName, diffs) {
     super(`verifyTable: ${diffs.length} mismatch(es) on table '${tableName}' — see err.diffs for details.`);
