@@ -663,7 +663,7 @@ before suite:  spawn docker run amazon/dynamodb-local -p <random>  (or skip with
                putAll(planets)
 during suite:  tests hit Adapter / KoaAdapter (mock or real DynamoDB Local)
 after suite:   DeleteTable
-               docker stop
+               close the container's stdin, which ends it (a killed run closes it too)
                mock.restoreAll()
 ```
 

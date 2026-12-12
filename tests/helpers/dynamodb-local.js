@@ -56,33 +56,47 @@ export async function startDynamoDBLocal() {
     srv.on('error', reject);
   });
 
-  const containerName = `dynamodb-local-test-${port}`;
+  const name = `dynamodb-local-test-${port}`;
 
+  // The container lives while its stdin is open, and a process that dies closes it. The client is
+  // detached to outlive a kill of the whole group and pass that on.
   const proc = spawn(
     'docker',
-    ['run', '--rm', '--name', containerName, '-p', `${port}:8000`, DYNAMODB_LOCAL_IMAGE, '-jar', 'DynamoDBLocal.jar', '-inMemory', '-sharedDb'],
-    {stdio: 'ignore'}
+    [
+      'run',
+      '--rm',
+      '-i',
+      '--name',
+      name,
+      '-p',
+      `${port}:8000`,
+      '--entrypoint',
+      'sh',
+      DYNAMODB_LOCAL_IMAGE,
+      '-c',
+      'java -jar DynamoDBLocal.jar -inMemory -sharedDb & cat'
+    ],
+    {stdio: ['pipe', 'ignore', 'ignore'], detached: true}
   );
 
-  proc.on('error', () => {});
+  const exited = new Promise(resolve => {
+    proc.on('error', resolve);
+    proc.on('exit', resolve);
+  });
+
+  const stop = async () => {
+    proc.stdin.end();
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 10_000);
+    await exited;
+    clearTimeout(timer);
+  };
 
   try {
     await waitForReady(port);
   } catch (err) {
-    proc.kill();
+    await stop();
     throw err;
   }
 
-  return {
-    skip: false,
-    port,
-    endpoint: `http://127.0.0.1:${port}`,
-    async stop() {
-      try {
-        await execFileAsync('docker', ['stop', containerName], {timeout: 10_000});
-      } catch {
-        proc.kill();
-      }
-    }
-  };
+  return {skip: false, name, port, endpoint: `http://127.0.0.1:${port}`, stop};
 }
