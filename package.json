@@ -89,12 +89,12 @@
     "@aws-sdk/lib-dynamodb": "^3.0.0"
   },
   "devDependencies": {
-    "@aws-sdk/client-dynamodb": "^3.1187.0",
-    "@aws-sdk/lib-dynamodb": "^3.1187.0",
-    "@types/aws-lambda": "^8.10.164",
+    "@aws-sdk/client-dynamodb": "^3.1189.0",
+    "@aws-sdk/lib-dynamodb": "^3.1189.0",
+    "@types/aws-lambda": "^8.10.165",
     "@types/express": "^5.0.6",
-    "@types/koa": "^3.0.4",
-    "@types/node": "^26.6.11",
+    "@types/koa": "^3.0.6",
+    "@types/node": "^26.6.12",
     "express": "^5.3.0",
     "koa": "^3.3.0",
     "prettier": "^3.10.2",
