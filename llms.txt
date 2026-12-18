@@ -111,6 +111,7 @@ With an `eq` on the partition key (or a `KeyConditionExpression` already in `par
 - `getListUnder(partialKey, options?)` → sugar for `getListByParams(buildKey(partialKey), options)`.
 - `getPage(options?, example?, index?)` → `{data, limit, cursor?}` — native `LastEvaluatedKey` paging; constant cost per page, no `total`. Pass `options.cursor` from the prior page; a filtered page may be short (even empty) and still carry a cursor.
 - `getPageByParams(params, options?)` → same page shape; skips `prepareListInput`.
+- `iterateList(options?, example?, index?)` / `iterateListUnder(partialKey, options?)` / `iterateListByParams(params, options?)` → async generator of every item, revived, across all pages. Reads a page at a time; leaving the loop stops the reads. No paging options: `params.Limit` is the page size, not a cap.
 - `buildKey(values, {self?, partial?, indexName?}?, params?)` → builds `KeyConditionExpression`. Contiguous-from-start `values` keyed by `keyFields` names. Defaults to children: a `begins_with` matching every descendant, the row at `values` excluded; `{self: true}` includes self + descendants (no trailing separator); `{partial: 'Bui'}` narrows the next tier.
 - `typeOf(item)` → `string | number | undefined`. Priority: `typeDiscriminator` value → `typeLabels[depth-1]` → raw depth → undefined.
 - `findIndexForSort(field, filter?)` → index name matching `sk.name === field`. Prefers an index whose partition key an `eq` clause of `filter` fixes, then LSI over GSI. Throws `NoIndexForSortField` when nothing matches.

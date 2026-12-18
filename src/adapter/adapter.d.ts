@@ -590,6 +590,12 @@ export interface ListOptions {
 }
 
 /**
+ * Options for `iterateList` / `iterateListUnder` / `iterateListByParams`:
+ * {@link ListOptions} without paging, since an iterator reads every page.
+ */
+export type IterateOptions = Omit<ListOptions, 'offset' | 'limit' | 'cursor' | 'needTotal'>;
+
+/**
  * A write or read descriptor returned by the Adapter's `make*` builders.
  * Discriminated on `action`:
  * - `get` — for `getBatch` / `getTransaction` (carries a back-reference to the Adapter)
@@ -933,6 +939,44 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * @returns One page of items plus `limit` and optional `cursor`.
    */
   getPageByParams(params: Record<string, unknown>, options?: ListOptions): Promise<CursorPage<TItem>>;
+
+  /**
+   * Every item of a list, one at a time, built via the `prepareListInput`
+   * hook. Reads DynamoDB's pages as the caller consumes them, so memory holds
+   * one page, and leaving the loop early stops the reads.
+   *
+   * Runs the same pipeline as {@link Adapter.getPage}: filter, search, `asOf`,
+   * descriptor hiding, the second hop of an indirect index, and revive. An
+   * error in the options is thrown by the first read, not by the call.
+   *
+   * @param options Sorting / projection / filter / revive options.
+   * @param example Partial example fed to `prepareListInput` (for index lookups).
+   * @param index GSI name fed to `prepareListInput`.
+   * @returns Async generator of items (revived unless `reviveItems: false`).
+   */
+  iterateList(options?: IterateOptions, example?: Partial<TItem>, index?: string): AsyncGenerator<TItem, void, undefined>;
+
+  /**
+   * Every descendant under a partial key, one at a time: sugar for
+   * `iterateListByParams(buildKey(partialKey), options)`. The row at
+   * `partialKey` is excluded. See {@link Adapter.iterateList}.
+   *
+   * @param partialKey Contiguous-from-start map of keyFields values.
+   * @param options Sorting / projection / filter / revive options.
+   * @returns Async generator of items (revived unless `reviveItems: false`).
+   */
+  iterateListUnder(partialKey: Partial<TItem>, options?: IterateOptions): AsyncGenerator<TItem, void, undefined>;
+
+  /**
+   * Every item of a list from caller-built DynamoDB params, one at a time.
+   * Skips the `prepareListInput` hook. See {@link Adapter.iterateList}.
+   *
+   * @param params Pre-built DynamoDB `Query` / `Scan` input. Its `Limit`, when
+   *   set, is the size of each page that DynamoDB reads, not a cap on the items.
+   * @param options Filter / search / revive options.
+   * @returns Async generator of items (revived unless `reviveItems: false`).
+   */
+  iterateListByParams(params: Record<string, unknown>, options?: IterateOptions): AsyncGenerator<TItem, void, undefined>;
 
   /** @deprecated Use {@link Adapter.getList}. Removed in a future minor. */
   getAll(options?: ListOptions, example?: Partial<TItem>, index?: string): Promise<PaginatedResult<TItem>>;

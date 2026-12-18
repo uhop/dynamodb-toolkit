@@ -19,6 +19,7 @@ import {BATCH_GET_LIMIT} from '../batch/get-batch.js';
 
 import {paginateList} from '../mass/paginate-list.js';
 import {cursorList} from '../mass/cursor-list.js';
+import {iterateList} from '../mass/iterate-list.js';
 import {readByKeys} from '../mass/read-by-keys.js';
 import {writeItems} from '../mass/write-items.js';
 import {mergeMapFn} from '../mass/map-fns.js';
@@ -1978,6 +1979,33 @@ export class Adapter {
     const {activeParams, isIndirect} = this._prepareListParams(params, options);
     const result = await cursorList(this.client, activeParams, options);
     return this._finishList(result, params, options, isIndirect);
+  }
+
+  // --- async iterators over every page ---
+
+  async *iterateList(options, example, index) {
+    const params = await this._buildListParams(options, true, example, index);
+    yield* this.iterateListByParams(params, options);
+  }
+
+  async *iterateListUnder(partialKey, options) {
+    const params = this.buildKey(partialKey);
+    params.TableName = this.table;
+    yield* this.iterateListByParams(params, options);
+  }
+
+  async *iterateListByParams(params, options) {
+    params = withConsistentRead(params, options);
+    const {activeParams, isIndirect} = this._prepareListParams(params, options);
+    for await (const page of iterateList(this.client, activeParams)) {
+      const items = /** @type {Record<string, unknown>[]} */ (page.Items || []);
+      // One page of index entries can stand for more rows than memory holds.
+      const size = isIndirect ? BATCH_GET_LIMIT : items.length;
+      for (let offset = 0; offset < items.length; offset += size) {
+        const {data} = await this._finishList({data: items.slice(offset, offset + size)}, params, options, isIndirect);
+        yield* data;
+      }
+    }
   }
 
   // --- mass writes ---

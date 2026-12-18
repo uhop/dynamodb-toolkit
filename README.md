@@ -100,6 +100,9 @@ const adapter = new Adapter({
 // Query the subtree "all rentals in Austin, TX" — every descendant, not the Austin row:
 const page = await adapter.getListUnder({state: 'TX', city: 'Austin'}, {limit: 50});
 
+// Every row under a key, read a page at a time:
+for await (const row of adapter.iterateListUnder({state: 'TX'})) console.log(row);
+
 // Or build the Query params yourself and use with the raw SDK:
 const kc = adapter.buildKey({state: 'TX', city: 'Austin'}); // descendants only
 const kcWithSelf = adapter.buildKey({state: 'TX', city: 'Austin'}, {self: true}); // + parent row

@@ -40,6 +40,19 @@ test('typed: Adapter constructs with typed item + key', t => {
   t.deepEqual(adapter.keyFields, [{name: 'name', type: 'string'}]);
 });
 
+test('typed: iterators yield typed items and take no paging options', async t => {
+  const adapter = new Adapter<Planet, PlanetKey>({
+    client: makeClient(async () => ({Items: [{name: 'Hoth', climate: 'frozen'}], Count: 1})),
+    table: 'Planets',
+    keyFields: ['name']
+  });
+  const climates: (string | undefined)[] = [];
+  for await (const planet of adapter.iterateListByParams({TableName: 'Planets'}, {fields: ['name', 'climate']})) climates.push(planet.climate);
+  t.deepEqual(climates, ['frozen']);
+  // @ts-expect-error an iterator reads every page, so it has no `limit`
+  adapter.iterateList({limit: 10});
+});
+
 test('typed: raw() preserves the inner type through the wrapper', t => {
   const wrapped: Raw<Planet> = raw<Planet>({name: 'Tatooine', climate: 'arid'});
   t.ok(wrapped instanceof Raw);

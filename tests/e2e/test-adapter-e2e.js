@@ -206,6 +206,13 @@ test('e2e: getAllByParams needTotal:false omits total', async t => {
   t.equal(r.total, undefined);
 });
 
+test('e2e: iterateListByParams reads every page', async t => {
+  if (skipIfNoDocker(t)) return;
+  const names = new Set();
+  for await (const planet of ctx.adapter.iterateListByParams({TableName: ctx.tableName, Limit: 7})) names.add(planet.name);
+  t.equal(names.size, planets.length, 'every planet, across pages of 7');
+});
+
 test('e2e: deleteByKeys removes specified items', async t => {
   if (skipIfNoDocker(t)) return;
   await ctx.adapter.putAll([

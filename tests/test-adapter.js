@@ -4516,3 +4516,128 @@ test('getList / getPage: options.sort without a partition key is refused, and an
     sent.length = 0;
   }
 });
+
+// --- async iterators ---
+
+const collect = async iterator => {
+  const out = [];
+  for await (const item of iterator) out.push(item);
+  return out;
+};
+
+const pagedClient = (pages, sent = []) =>
+  makeMockClient(async cmd => {
+    sent.push(cmd);
+    const start = cmd.input.ExclusiveStartKey ? pages.findIndex(page => page.at(-1).name === cmd.input.ExclusiveStartKey.name) + 1 : 0;
+    const Items = pages[start] || [];
+    const out = {Items, Count: Items.length};
+    if (start + 1 < pages.length) out.LastEvaluatedKey = {name: Items.at(-1).name};
+    return out;
+  });
+
+test('Adapter: iterateListByParams — reads every page, revived', async t => {
+  const sent = [];
+  const client = pagedClient([[{name: 'a', _v: 1, '-x': 1}, {name: 'b'}], [{name: 'c', '-x': 2}]], sent);
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name'], technicalPrefix: '-'});
+  const items = await collect(adapter.iterateListByParams({TableName: 'T'}));
+  t.deepEqual(items, [{name: 'a', _v: 1}, {name: 'b'}, {name: 'c'}], 'technical fields stripped');
+  t.equal(sent.length, 2, 'one request a page');
+  t.notOk('Limit' in sent[0].input, 'no page cap of its own');
+  t.deepEqual(sent[1].input.ExclusiveStartKey, {name: 'b'});
+});
+
+test('Adapter: iterateListByParams — leaving the loop stops the reads', async t => {
+  const sent = [];
+  const client = pagedClient([[{name: 'a'}, {name: 'b'}], [{name: 'c'}]], sent);
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name']});
+  for await (const item of adapter.iterateListByParams({TableName: 'T', Limit: 2})) {
+    if (item.name === 'b') break;
+  }
+  t.equal(sent.length, 1, 'the second page is never read');
+  t.equal(sent[0].input.Limit, 2, 'params.Limit is the page size');
+});
+
+test('Adapter: iterateListByParams — an empty filtered page does not end the list', async t => {
+  let calls = 0;
+  const client = makeMockClient(async () => (++calls === 1 ? {Items: [], Count: 0, LastEvaluatedKey: {name: 'm'}} : {Items: [{name: 'z'}], Count: 1}));
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name'], filterable: {kind: ['eq']}});
+  const items = await collect(adapter.iterateListByParams({TableName: 'T'}, {filter: [{field: 'kind', op: 'eq', value: 'x'}]}));
+  t.deepEqual(items, [{name: 'z'}]);
+  t.equal(calls, 2);
+});
+
+test('Adapter: iterateListByParams — an indirect index reads base rows 100 at a time', async t => {
+  const names = Array.from({length: 150}, (_, i) => 'n' + i);
+  const batches = [];
+  const client = makeMockClient(async cmd => {
+    if (cmd.constructor.name === 'BatchGetCommand') {
+      const keys = cmd.input.RequestItems.T.Keys;
+      batches.push(keys.length);
+      return {Responses: {T: keys.map(key => ({...key, full: true}))}};
+    }
+    return {Items: names.map(name => ({name})), Count: names.length};
+  });
+  const adapter = new Adapter({
+    client,
+    table: 'T',
+    keyFields: ['name'],
+    indices: {'by-status': {type: 'gsi', pk: 'status', projection: 'keys-only', indirect: true}}
+  });
+  const items = await collect(adapter.iterateListByParams({TableName: 'T', IndexName: 'by-status'}));
+  t.equal(items.length, 150);
+  t.ok(
+    items.every(item => item.full),
+    'rows come from the base table'
+  );
+  t.deepEqual(batches, [100, 50]);
+});
+
+test('Adapter: iterateList — builds params via the list pipeline', async t => {
+  const sent = [];
+  const client = pagedClient([[{name: 'a'}]], sent);
+  const adapter = new Adapter({
+    client,
+    table: 'T',
+    keyFields: ['name'],
+    hooks: {
+      prepareListInput: example => ({
+        KeyConditionExpression: '#n = :n',
+        ExpressionAttributeNames: {'#n': 'name'},
+        ExpressionAttributeValues: {':n': example.name}
+      })
+    }
+  });
+  t.deepEqual(await collect(adapter.iterateList({descending: true, consistent: true}, {name: 'a'})), [{name: 'a'}]);
+  t.equal(sent[0].input.TableName, 'T');
+  t.equal(sent[0].input.ExpressionAttributeValues[':n'], 'a');
+  t.equal(sent[0].input.ScanIndexForward, false);
+  t.equal(sent[0].input.ConsistentRead, true);
+});
+
+test('Adapter: iterateListUnder — sends the Query of getListUnder', async t => {
+  const inputs = [];
+  const client = makeMockClient(async cmd => {
+    if (cmd.input.Select !== 'COUNT') inputs.push(cmd.input);
+    return {Items: [], Count: 0};
+  });
+  const adapter = new Adapter({client, table: 'T', keyFields: ['state', 'rentalName'], structuralKey: '-sk'});
+  await adapter.getListUnder({state: 'TX'}, {needTotal: false});
+  t.deepEqual(await collect(adapter.iterateListUnder({state: 'TX'})), []);
+  t.equal(inputs.length, 2);
+  const {Limit, ExclusiveStartKey, ...query} = inputs[0];
+  t.deepEqual(inputs[1], query);
+});
+
+test('Adapter: iterateList — a sort with no partition fails on the first read', async t => {
+  const sent = [];
+  const adapter = new Adapter({client: pagedClient([[{name: 'a'}]], sent), table: 'T', keyFields: ['name'], indices: {s: {type: 'gsi', pk: 'kind', sk: 'at'}}});
+  const iterator = adapter.iterateList({sort: 'at'});
+  let threw;
+  try {
+    await iterator.next();
+  } catch (err) {
+    threw = err;
+  }
+  t.equal(threw?.code, 'SortWithoutPartitionKey');
+  t.equal(sent.length, 0);
+});
