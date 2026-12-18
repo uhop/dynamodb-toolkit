@@ -4295,3 +4295,62 @@ test('mass writes through an index: no base read when the index holds whole rows
   t.notOk(keys.sent.some(({kind}) => kind === 'BatchGetCommand'));
   t.deepEqual(keys.deletes(), [{name: 'earth'}, {name: 'mars'}]);
 });
+
+// --- adapter-managed fields in patch paths ---
+
+const MANAGED_PATHS = [{delete: ['_search-climate']}, {delete: ['_v']}, {arrayOps: [{op: 'add', path: '_v', value: 1}]}];
+
+const makeManagedAdapter = overrides => {
+  const sent = [];
+  const {adapter} = makeAdapter(
+    async cmd => {
+      sent.push(cmd.input);
+      return {};
+    },
+    {technicalPrefix: '_', versionField: '_v', searchable: {climate: 1}, searchablePrefix: '_search-', ...overrides}
+  );
+  return {adapter, sent};
+};
+
+test('patch: refuses a managed field in options.delete and options.arrayOps', async t => {
+  for (const options of MANAGED_PATHS) {
+    const {adapter, sent} = makeManagedAdapter();
+    let err;
+    try {
+      await adapter.patch({name: 'earth'}, {mass: 5}, options);
+    } catch (e) {
+      err = e;
+    }
+    t.equal(err?.code, 'ReservedField');
+    t.equal(sent.length, 0);
+  }
+});
+
+test('patch: a Raw patch can name a managed field', async t => {
+  const {adapter, sent} = makeManagedAdapter();
+  await adapter.patch({name: 'earth'}, raw({mass: 5}), {delete: ['_search-climate']});
+  t.ok(Object.values(sent[0].ExpressionAttributeNames).includes('_search-climate'));
+});
+
+test('patch: without technicalPrefix no path is reserved', async t => {
+  const {adapter, sent} = makeManagedAdapter({technicalPrefix: undefined, versionField: undefined});
+  await adapter.patch({name: 'earth'}, {mass: 5}, {delete: ['_old']});
+  t.ok(Object.values(sent[0].ExpressionAttributeNames).includes('_old'));
+});
+
+test('put: a version that is not a finite number is refused, and a numeric string is read', async t => {
+  for (const _v of ['abc', NaN, Infinity, {}]) {
+    const {adapter, sent} = makeManagedAdapter();
+    let err;
+    try {
+      await adapter.put({name: 'earth', _v});
+    } catch (e) {
+      err = e;
+    }
+    t.equal(err?.code, 'BadVersion');
+    t.equal(sent.length, 0);
+  }
+  const {adapter, sent} = makeManagedAdapter();
+  await adapter.put({name: 'earth', _v: '3'});
+  t.equal(sent[0].Item._v, 4);
+});

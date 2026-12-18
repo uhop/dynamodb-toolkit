@@ -796,6 +796,9 @@ export class Adapter {
     if (!this.versionField || !item || typeof item !== 'object') return {item, observed: undefined};
     const current = item[this.versionField];
     const observed = current === undefined || current === null ? undefined : Number(current);
+    if (observed !== undefined && !Number.isFinite(observed)) {
+      throw validationError('BadVersion', `'${this.versionField}' is not a number: '${current}'`);
+    }
     const next = observed === undefined ? 1 : observed + 1;
     return {item: {...item, [this.versionField]: next}, observed};
   }
@@ -1159,12 +1162,22 @@ export class Adapter {
     return {action: 'put', params: cleanParams(p)};
   }
 
+  // `delete` and `arrayOps` name fields that `prepare` never sees.
+  _checkPatchPaths(options) {
+    const prefix = this.technicalPrefix;
+    if (!prefix) return;
+    const paths = [...(options?.delete || []), ...(options?.arrayOps || []).map(({path}) => path)];
+    const reserved = paths.find(path => path.startsWith(prefix));
+    if (reserved !== undefined) throw validationError('ReservedField', `patch: '${reserved}' starts with technicalPrefix '${prefix}' and is adapter-managed`);
+  }
+
   /** @returns {Promise<{action: 'patch', params: any}>} */
   async makePatch(key, patch, options) {
     let payload;
     if (patch instanceof Raw) {
       payload = {...patch.item};
     } else {
+      this._checkPatchPaths(options);
       await this._validate(patch, true);
       payload = {...this.hooks.prepare(patch, true)};
     }

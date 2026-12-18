@@ -338,11 +338,14 @@ export interface PutOptions {
 
 /** Options for `patch`. */
 export interface PatchOptions {
-  /** Paths to REMOVE from the item. */
+  /**
+   * Paths to REMOVE from the item. A path under the adapter's `technicalPrefix`
+   * is refused (`code: 'ReservedField'`) unless the patch is a `Raw`.
+   */
   delete?: string[];
   /** Path separator. Default `'.'`. */
   separator?: string;
-  /** Atomic array / Set operations. */
+  /** Atomic array / Set operations. Their paths are checked as those in `delete`. */
   arrayOps?: ArrayOp[];
   /** Extra condition clauses. */
   conditions?: ConditionClause[];

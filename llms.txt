@@ -261,7 +261,7 @@ Wire casing: multi-word query params are kebab-case (`max-items`); response enve
 
 ### Error mapping
 
-Per `policy.statusCodes`: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → 409, `ValidationException` and the toolkit's refusals of a request (`BadFilterField`, `BadFilterOp`, `BadFilterValue`, `ReservedField`, `NoIndexForSortField`, `ConsistentReadOnGSIRejected`) → 422, `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → 429, 5xx SDK → 503, else → 500. An error with its own `.status` keeps it: malformed input is a 400 with a `code` (`BadBody`, `BadJsonBody`, `BadLoadBody`, `BadPatch`, `BadFields`, `BadKey`, `BadCursor`, `BadFormat`, `BadSearch`).
+Per `policy.statusCodes`: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → 409, `ValidationException` and the toolkit's refusals of a request (`BadFilterField`, `BadFilterOp`, `BadFilterValue`, `BadVersion` (a `versionField` value that isn't a number), `ReservedField` (a field or a patch path under `technicalPrefix`), `NoIndexForSortField`, `ConsistentReadOnGSIRejected`) → 422, `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → 429, 5xx SDK → 503, else → 500. An error with its own `.status` keeps it: malformed input is a 400 with a `code` (`BadBody`, `BadJsonBody`, `BadLoadBody`, `BadPatch`, `BadFields`, `BadKey`, `BadCursor`, `BadFormat`, `BadSearch`).
 
 ## Framework adapters
 

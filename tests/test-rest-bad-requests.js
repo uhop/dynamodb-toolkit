@@ -17,6 +17,9 @@ const makeAdapter = () => {
     table: 'Planets',
     keyFields: ['name'],
     technicalPrefix: '_',
+    versionField: '_v',
+    searchable: {climate: 1},
+    searchablePrefix: '_search-',
     filterable: {status: ['eq', 'in', 'btw'], year: {ops: ['eq'], type: 'number'}},
     indices: {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}}}
   });
@@ -28,6 +31,8 @@ const options = {sortableIndices: {mass: 'by-mass'}};
 const json = value => ({headers: {'content-type': 'application/json'}, body: JSON.stringify(value)});
 
 const arrayOp = op => ['PATCH', '/earth', {_arrayOps: [op]}, 400, 'BadPatch'];
+
+const reserved = body => ['PATCH', '/earth', body, 422, 'ReservedField'];
 
 const REFUSED = [
   ['GET', '/?eq-color=red', undefined, 422, 'BadFilterField'],
@@ -60,7 +65,14 @@ const REFUSED = [
   arrayOp({op: 'removeAtIndex', path: 'moons', index: -1}),
   arrayOp({op: 'removeAtIndex', path: 'moons', index: '0], climate, moons[0'}),
   ['PATCH', '/earth', {_delete: [5]}, 400, 'BadPatch'],
-  ['PATCH', '/earth', {_delete: ['']}, 400, 'BadPatch']
+  ['PATCH', '/earth', {_delete: ['']}, 400, 'BadPatch'],
+  reserved({_delete: ['_v']}),
+  reserved({_delete: ['mass', '_search-climate']}),
+  reserved({_delete: ['_meta.x']}),
+  reserved({_arrayOps: [{op: 'add', path: '_v', value: 5}]}),
+  reserved({_arrayOps: [{op: 'setAtIndex', path: '_search-climate', index: 0, value: 'x'}]}),
+  ['PUT', '/earth?force=true', {_v: 'abc'}, 422, 'BadVersion'],
+  ['PUT', '/-load', [{name: 'earth', _v: 'abc'}], 422, 'BadVersion']
 ];
 
 for (const [port, withPort] of Object.entries(PORTS)) {
