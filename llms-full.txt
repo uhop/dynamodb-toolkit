@@ -280,6 +280,8 @@ new Adapter({
 
 `getList` / `getListByParams` / `getPage[ByParams]` also second-hop, via `readByKeys`. Pass `{ignoreIndirection: true}` to skip. `getByKey` / `getByKeys` read primary keys only.
 
+`cloneListByParams` / `moveListByParams` / `editListByParams` write rows back, so through a declared index that doesn't project every attribute (`projection` other than `'all'`, or `indirect: true`) they take the keys from the index and the rows from the base table, one `BatchGetItem` per 100 entries. An entry whose row is gone is skipped. `deleteListByParams` needs the keys alone.
+
 Legacy `indirectIndices: {'name-of-gsi': 1}` is still accepted — normalised into `indices['name-of-gsi'] = {type: 'gsi', indirect: true, projection: 'keys-only'}`.
 
 ### 1.13 Deprecated aliases (still work with `warnOnce`)

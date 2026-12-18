@@ -308,6 +308,20 @@ test('e2e: getByIndex finds a row through a keys-only and a full-projection GSI'
       err = e;
     }
     t.equal(err?.name, 'IndexKeyNotUnique', 'two rows share the email');
+
+    const annByEmail = {
+      IndexName: 'by-email',
+      KeyConditionExpression: '#e = :e',
+      ExpressionAttributeNames: {'#e': 'email'},
+      ExpressionAttributeValues: {':e': 'ann@example.com'}
+    };
+    await users.cloneListByParams(annByEmail, item => ({...item, id: 'u5', email: 'eve@example.com'}));
+    t.deepEqual(await users.getByKey({id: 'u5'}), {id: 'u5', email: 'eve@example.com', handle: 'ann', city: 'Austin'}, 'a clone copies the whole row');
+    await users.editListByParams(annByEmail, item => ({...item, city: item.city + ', TX'}));
+    t.equal((await users.getByKey({id: 'u1'})).city, 'Austin, TX', 'an edit sees the whole row');
+    await users.moveListByParams(annByEmail, item => ({...item, id: 'u6'}));
+    t.deepEqual(await users.getByKey({id: 'u6'}), {id: 'u6', email: 'ann@example.com', handle: 'ann', city: 'Austin, TX'}, 'a move keeps the whole row');
+    t.equal(await users.getByKey({id: 'u1'}), undefined, 'and removes its source');
   } finally {
     await ctx.client.send(new DeleteTableCommand({TableName: table}));
   }

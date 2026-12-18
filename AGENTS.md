@@ -162,7 +162,7 @@ Each module is independently importable via the `exports` map; consumers can use
 
 ### Read-path invariants
 
-- **Indirect indices** (`indices[*].indirect: true` on a keys-only GSI) — reads Query the GSI for base-table keys, then `BatchGetItem` the base table with the caller's `fields` projection; `getByIndex` does the same for one row (`Query` with `Limit: 2`, then `GetItem`). Per-call opt-out via `{ignoreIndirection: true}`. `getByKey*` read primary keys only.
+- **Indirect indices** (`indices[*].indirect: true` on a keys-only GSI) — reads Query the GSI for base-table keys, then `BatchGetItem` the base table with the caller's `fields` projection; `getByIndex` does the same for one row (`Query` with `Limit: 2`, then `GetItem`). Per-call opt-out via `{ignoreIndirection: true}`. `getByKey*` read primary keys only. The mass methods that write rows back (`cloneListByParams`, `moveListByParams`, `editListByParams`) take them from the base table through any declared index that isn't fully projected, `indirect` or not, a `BatchGetItem` at a time (`_runPagedRows`).
 - **`adapter.buildKey(values, {self?, partial?}?, params?)`** — `KeyConditionExpression` builder for hierarchical queries. Default children (every descendant, the row at `values` excluded); `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Composite `keyFields` + `structuralKey` required for `{self}` / `{partial}`. `{indexName}` is reserved and throws.
 - **`Raw<T>`** is the bypass marker. On writes a `Raw<T>` skips built-in prepare + user `prepare` + `validateItem`. On reads with `{reviveItems: false}`, results come back wrapped in `Raw<T>`.
 

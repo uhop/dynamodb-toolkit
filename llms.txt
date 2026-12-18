@@ -142,6 +142,8 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 
 The four `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
 
+`cloneListByParams` / `moveListByParams` / `editListByParams` write rows back, so through a declared index that doesn't project every attribute (`projection` other than `'all'`, or `indirect: true`) they take the keys from the index and the rows from the base table, one `BatchGetItem` per 100 entries. An entry whose row is gone is skipped. `deleteListByParams` needs the keys alone.
+
 Deprecated mass-op aliases (still work via `warnOnce`, removed in a future minor): `putAll`, `deleteAllByParams`, `cloneAllByParams`, `moveAllByParams`, plus `getAll` / `getAllByParams` on reads.
 
 ### Cascade primitives (requires `relationships.structural`)

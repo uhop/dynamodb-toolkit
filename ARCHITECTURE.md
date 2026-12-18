@@ -48,7 +48,7 @@ Every module is an independent entry in the `package.json` `exports` map, import
 
 ## Read path
 
-- **Indirect indices** — a keys-only GSI with `indirect: true` Queries the GSI for base-table keys, then `BatchGetItem`s the base table with the caller's `fields` projection; `getByIndex` does the same for one row. Per-call opt-out via `{ignoreIndirection: true}`. `getByKey*` read primary keys only.
+- **Indirect indices** — a keys-only GSI with `indirect: true` Queries the GSI for base-table keys, then `BatchGetItem`s the base table with the caller's `fields` projection; `getByIndex` does the same for one row. Per-call opt-out via `{ignoreIndirection: true}`. `getByKey*` read primary keys only. The mass methods that write rows back (`cloneListByParams`, `moveListByParams`, `editListByParams`) take them from the base table through any declared index that isn't fully projected, `indirect` or not, a `BatchGetItem` at a time (`_runPagedRows`).
 - **`adapter.buildKey(values, {self?, partial?}?, params?)`** — `KeyConditionExpression` builder for hierarchical queries. Default children (every descendant, the row at `values` excluded); `{self: true}` adds the row at `values`; `{partial: 'X'}` narrows the next tier. Requires composite `keyFields` + `structuralKey` for `{self}` / `{partial}`.
 - **`Raw<T>`** is the bypass marker. On writes it skips built-in prepare + user `prepare` + `validateItem`; on reads with `{reviveItems: false}`, results come back wrapped in `Raw<T>`.
 

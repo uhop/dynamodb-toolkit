@@ -137,6 +137,29 @@ for (const [port, withPort] of Object.entries(PORTS)) {
     });
   }
 
+  for (const route of ['PUT /-move', 'PUT /-clone']) {
+    test(`${port}: ${route}?sort= through a keys-only index writes whole rows`, async t => {
+      const puts = [];
+      const client = makeMockClient(async ({input}) => {
+        if (!input.RequestItems) return {Items: ROWS.map(({name}) => ({name, mass: 1}))};
+        if (input.RequestItems[TABLE].Keys) return {Responses: {[TABLE]: ROWS}};
+        for (const {PutRequest} of input.RequestItems[TABLE]) if (PutRequest) puts.push(PutRequest.Item);
+        return {};
+      });
+      const indices = {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}, projection: 'keys-only', indirect: true}};
+      const adapter = new Adapter({client, table: TABLE, keyFields: ['name'], indices});
+      await withPort(adapter, {sortableIndices: {mass: 'by-mass'}}, async call => {
+        const {path, init} = ROUTES[route];
+        const res = await call(path + '?sort=mass', init);
+        t.equal(res.status, 200);
+        t.deepEqual(
+          puts,
+          ROWS.map(row => ({...row, seen: true}))
+        );
+      });
+    });
+  }
+
   test(`${port}: DELETE /?confirm=true still deletes every row`, async t => {
     const {adapter, reads, written} = makeAdapter();
     await withPort(adapter, {}, async call => {

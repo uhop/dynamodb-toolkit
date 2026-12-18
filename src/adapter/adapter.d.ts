@@ -70,6 +70,10 @@ export interface IndexKeySpec {
  * BatchGets full items from the base table. Compatible with any projection
  * but typically paired with `projection: 'keys-only'` to minimise GSI
  * storage cost.
+ *
+ * `cloneListByParams`, `moveListByParams`, and `editListByParams` need whole
+ * items: through an index whose `projection` isn't `'all'`, they BatchGet them
+ * from the base table, with or without `indirect`.
  */
 export interface IndexSpec {
   /** Discriminator — `'gsi'` or `'lsi'`. */

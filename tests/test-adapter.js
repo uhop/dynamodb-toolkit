@@ -4168,3 +4168,130 @@ test('getList: applies options.filter and options.search once', async t => {
   await adapter.getList({filter: statusIsStale, search: 'ear', needTotal: false, limit: 10, offset: 0});
   t.matchString(sent[0].input.FilterExpression, /^\(#ff0 = :ffv0\) AND \(contains\(#sr1, :flt1\)\)$/);
 });
+
+// --- mass writes through an index that projects part of a row ---
+
+const PLANETS = [
+  {name: 'earth', mass: 5, climate: 'mild', _v: 3},
+  {name: 'mars', mass: 1, climate: 'cold', _v: 4}
+];
+
+// An index entry holds the index's attributes, and `base` is what the table holds.
+const makeIndexedAdapter = ({entries = PLANETS, base = entries, ...overrides} = {}) => {
+  const sent = [];
+  const {adapter} = makeAdapter(
+    async cmd => {
+      const kind = cmd.constructor.name;
+      sent.push({kind, input: cmd.input});
+      if (kind === 'QueryCommand' || kind === 'ScanCommand') return {Items: entries.map(({name, mass}) => ({name, mass}))};
+      if (kind !== 'BatchGetCommand') return {};
+      const names = cmd.input.RequestItems[TABLE].Keys.map(({name}) => name);
+      return {Responses: {[TABLE]: base.filter(({name}) => names.includes(name))}};
+    },
+    {indices: {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}, projection: 'keys-only', indirect: true}}, ...overrides}
+  );
+  const requests = () => sent.filter(({kind}) => kind === 'BatchWriteCommand').flatMap(({input}) => input.RequestItems[TABLE]);
+  return {
+    adapter,
+    sent,
+    puts: () => requests().flatMap(({PutRequest}) => (PutRequest ? [PutRequest.Item] : [])),
+    deletes: () => requests().flatMap(({DeleteRequest}) => (DeleteRequest ? [DeleteRequest.Key] : []))
+  };
+};
+
+const gsi = extra => ({indices: {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}, ...extra}}});
+
+const PARTIAL_INDICES = {
+  'indirect keys-only': {},
+  'keys-only without indirect': gsi({projection: 'keys-only'}),
+  'a list of attributes': gsi({projection: ['radius']}),
+  'legacy indirectIndices': {indices: undefined, indirectIndices: {'by-mass': 1}}
+};
+
+const byMass = {IndexName: 'by-mass'};
+
+for (const [label, overrides] of Object.entries(PARTIAL_INDICES)) {
+  test(`cloneListByParams: writes whole rows through an index (${label})`, async t => {
+    const {adapter, puts} = makeIndexedAdapter(overrides);
+    const r = await adapter.cloneListByParams(byMass, item => ({...item, name: item.name + '-copy'}));
+    t.equal(r.processed, 2);
+    t.deepEqual(
+      puts(),
+      PLANETS.map(item => ({...item, name: item.name + '-copy'}))
+    );
+  });
+
+  test(`moveListByParams: writes whole rows through an index (${label})`, async t => {
+    const {adapter, puts, deletes} = makeIndexedAdapter(overrides);
+    await adapter.moveListByParams(byMass, item => ({...item, name: item.name + '-moved'}));
+    t.deepEqual(
+      puts(),
+      PLANETS.map(item => ({...item, name: item.name + '-moved'}))
+    );
+    t.deepEqual(deletes(), [{name: 'earth'}, {name: 'mars'}]);
+  });
+
+  test(`editListByParams: edits whole rows through an index (${label})`, async t => {
+    const {adapter, sent} = makeIndexedAdapter(overrides);
+    const seen = [];
+    const r = await adapter.editListByParams(byMass, item => {
+      seen.push(item);
+      return {...item, climate: item.climate + '!'};
+    });
+    t.equal(r.processed, 2);
+    t.deepEqual(seen, PLANETS);
+    const updates = sent.filter(({kind}) => kind === 'UpdateCommand');
+    t.deepEqual(
+      updates.map(({input}) => Object.values(input.ExpressionAttributeValues)),
+      [['mild!'], ['cold!']]
+    );
+  });
+}
+
+test('moveListByParams: with versionField, an index move checks the version of the base row', async t => {
+  const {adapter, sent} = makeIndexedAdapter({technicalPrefix: '_', versionField: '_v'});
+  const r = await adapter.moveListByParams(byMass, item => ({...item, name: item.name + '-moved'}));
+  t.equal(r.processed, 2);
+  t.deepEqual(
+    sent.filter(({kind}) => kind === 'PutCommand').map(({input}) => input.Item.climate),
+    ['mild', 'cold']
+  );
+  t.deepEqual(
+    sent.filter(({kind}) => kind === 'DeleteCommand').map(({input}) => input.ExpressionAttributeValues),
+    [{':vf': 3}, {':vf': 4}]
+  );
+});
+
+test('mass writes through an index: an entry whose row is gone is not written back', async t => {
+  const {adapter, puts, deletes} = makeIndexedAdapter({base: PLANETS.slice(1)});
+  await adapter.moveListByParams(byMass, item => ({...item, name: item.name + '-moved'}));
+  t.deepEqual(
+    puts().map(({name}) => name),
+    ['mars-moved']
+  );
+  t.deepEqual(deletes(), [{name: 'mars'}]);
+});
+
+test('mass writes through an index: a batch of rows is written before the next is read', async t => {
+  const entries = Array.from({length: 250}, (_, i) => ({name: 'p' + i, mass: i, climate: 'x'}));
+  const {adapter, sent} = makeIndexedAdapter({entries});
+  const r = await adapter.cloneListByParams(byMass, item => ({...item, name: item.name + '-copy'}));
+  t.equal(r.processed, 250);
+  const gets = sent.flatMap(({kind}, i) => (kind === 'BatchGetCommand' ? [i] : []));
+  t.deepEqual(
+    gets.map(i => sent[i].input.RequestItems[TABLE].Keys.length),
+    [100, 100, 50]
+  );
+  t.equal(gets[1] - gets[0], 5, 'the 4 writes of the first 100 rows come first');
+});
+
+test('mass writes through an index: no base read when the index holds whole rows, or for a delete', async t => {
+  const all = makeIndexedAdapter(gsi({projection: 'all'}));
+  await all.adapter.cloneListByParams(byMass, item => ({...item, name: item.name + '-copy'}));
+  t.notOk(all.sent.some(({kind}) => kind === 'BatchGetCommand'));
+
+  const keys = makeIndexedAdapter();
+  await keys.adapter.deleteListByParams(byMass);
+  t.notOk(keys.sent.some(({kind}) => kind === 'BatchGetCommand'));
+  t.deepEqual(keys.deletes(), [{name: 'earth'}, {name: 'mars'}]);
+});

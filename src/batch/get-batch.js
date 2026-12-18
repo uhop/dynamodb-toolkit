@@ -5,7 +5,7 @@ import {batchGet} from './batch-get.js';
 import {cleanParams} from '../expressions/clean-params.js';
 import {cloneParams} from '../expressions/clone-params.js';
 
-const BATCH_GET_LIMIT = 100;
+export const BATCH_GET_LIMIT = 100;
 
 const consume = (entry, items, options) => {
   if (!entry) return options;

@@ -15,6 +15,7 @@ import {makeAllocator} from '../expressions/allocator.js';
 
 import {applyBatch} from '../batch/apply-batch.js';
 import {applyTransaction} from '../batch/apply-transaction.js';
+import {BATCH_GET_LIMIT} from '../batch/get-batch.js';
 
 import {paginateList} from '../mass/paginate-list.js';
 import {cursorList} from '../mass/cursor-list.js';
@@ -923,6 +924,31 @@ export class Adapter {
     return Boolean(idx && this.indices[idx]?.indirect);
   }
 
+  _isPartialIndex(params) {
+    const spec = this.indices[params?.IndexName];
+    return Boolean(spec && (spec.indirect || spec.projection !== 'all'));
+  }
+
+  _projectKeys(params) {
+    delete params.ProjectionExpression;
+    return addProjection(params, this.primaryKeyAttrs, null, true);
+  }
+
+  // The second hop: the base-table rows behind index entries, in their order.
+  // An entry whose row is gone is dropped.
+  async _readBaseRows(entries, params, options) {
+    const p = this._cloneParams(params);
+    delete p.IndexName;
+    const rows = await readByKeys(
+      this.client,
+      this.table,
+      entries.map(entry => this._restrictKey(entry)),
+      cleanParams(p),
+      options?.retry ?? this.retry
+    );
+    return rows.filter(Boolean);
+  }
+
   _checkConsistentRead(params) {
     if (!params?.ConsistentRead) return;
     const idx = params.IndexName;
@@ -1313,9 +1339,7 @@ export class Adapter {
   }
 
   async editListByParams(params, mapFn, options) {
-    const p = this._applyMassScope(this._cloneParams(params), options);
-
-    return runPaged(this.client, p, options, async items => {
+    return this._runPagedRows(params, options, async items => {
       let processed = 0;
       let skipped = 0;
       /** @type {import('../mass/index.js').MassOpFailure[]} */
@@ -1845,32 +1869,38 @@ export class Adapter {
     return cleanParams(this._applyScope(params, options));
   }
 
+  // `runPaged` for the methods that write rows back. A partial index gives the
+  // keys alone, and the rows come from the base table a batch at a time, since
+  // one page of keys can stand for more rows than memory holds.
+  _runPagedRows(params, options, onPage) {
+    const isPartial = this._isPartialIndex(params);
+    const p = this._cloneParams(params);
+    const scoped = this._applyMassScope(isPartial ? this._projectKeys(p) : p, options);
+    if (!isPartial) return runPaged(this.client, scoped, options, onPage);
+
+    return runPaged(this.client, scoped, options, async entries => {
+      let total = this._mergeMassOpResults({}, {});
+      for (let offset = 0; offset < entries.length; offset += BATCH_GET_LIMIT) {
+        const rows = await this._readBaseRows(entries.slice(offset, offset + BATCH_GET_LIMIT), params, options);
+        if (rows.length) total = this._mergeMassOpResults(total, await onPage(rows));
+      }
+      return total;
+    });
+  }
+
   _prepareListParams(params, options) {
     this._checkConsistentRead(params);
     const isIndirect = this._isIndirect(params, options);
     let activeParams = this._cloneParams(params);
-    if (isIndirect) {
-      delete activeParams.ProjectionExpression;
-      activeParams = addProjection(activeParams, this.primaryKeyAttrs, null, true);
-    }
+    if (isIndirect) activeParams = this._projectKeys(activeParams);
     return {activeParams: cleanParams(this._applyScope(activeParams, options)), isIndirect};
   }
 
   // Indirect second hop + revive — shared tail of getListByParams / getPageByParams.
   async _finishList(result, params, options, isIndirect) {
     if (isIndirect && result.data.length) {
-      let indirectParams = this._cloneParams(params);
-      delete indirectParams.IndexName;
-      if (options?.fields) indirectParams = addProjection(indirectParams, options.fields, this.projectionFieldMap, true);
-      indirectParams = cleanParams(indirectParams);
-      const items = await readByKeys(
-        this.client,
-        this.table,
-        result.data.map(item => this._restrictKey(item)),
-        indirectParams,
-        options?.retry ?? this.retry
-      );
-      result.data = items.filter(Boolean);
+      const baseParams = options?.fields ? addProjection(this._cloneParams(params), options.fields, this.projectionFieldMap, true) : params;
+      result.data = await this._readBaseRows(result.data, baseParams, options);
     }
 
     result.data = result.data.map(item => this._reviveOne(item, options?.fields, options));
@@ -1981,12 +2011,10 @@ export class Adapter {
   }
 
   async cloneListByParams(params, mapFn, options) {
-    const p = this._applyMassScope(this._cloneParams(params), options);
-
     const useConditionPath = options?.ifNotExists || options?.ifExists;
     const retry = options?.retry ?? this.retry;
 
-    return runPaged(this.client, p, options, async items => {
+    return this._runPagedRows(params, options, async items => {
       const prepared = items
         .map(item => {
           const revived = this.hooks.revive(item);
@@ -2077,11 +2105,10 @@ export class Adapter {
   }
 
   async moveListByParams(params, mapFn, options) {
-    const p = this._applyMassScope(this._cloneParams(params), options);
-    if (this.versionField) return this._subtreeRename(p, mapFn, options);
+    if (this.versionField) return this._runPagedRows(params, options, items => this._moveItems(items, mapFn));
 
     const retry = options?.retry ?? this.retry;
-    return runPaged(this.client, p, options, async items => {
+    return this._runPagedRows(params, options, async items => {
       let processed = 0;
       for (let offset = 0; offset < items.length; offset += MOVE_CHUNK) {
         const slice = items.slice(offset, offset + MOVE_CHUNK);

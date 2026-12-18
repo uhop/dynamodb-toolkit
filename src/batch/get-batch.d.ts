@@ -1,6 +1,9 @@
 import type {DynamoDBDocumentClient} from '@aws-sdk/lib-dynamodb';
 import type {RetryOptions} from './backoff.js';
 
+/** Keys per `BatchGetItem` call. */
+export const BATCH_GET_LIMIT: 100;
+
 /** A read descriptor consumed by {@link getBatch}. */
 export interface BatchGetDescriptor {
   /** Always `'get'`. */
