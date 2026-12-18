@@ -30,5 +30,7 @@ export interface ParsedPatch {
  * @param options Meta prefix override.
  * @returns `{patch, options}` — user fields split from meta; pass `options` straight to
  *   `Adapter.patch` / `buildUpdate`. `patch` is empty when the body was empty or non-object.
+ * @throws `Error` with `status: 400` / `code: 'BadPatch'` when an entry of `delete` is not a
+ *   non-empty string, or an entry of `arrayOps` is not a complete {@link ArrayOp}.
  */
 export function parsePatch(body: Record<string, unknown> | null | undefined, options?: ParsePatchOptions): ParsedPatch;

@@ -42,6 +42,10 @@ export const mapErrorStatus = (err, statusCodes = defaultPolicy.statusCodes) => 
       return statusCodes.consistency;
     case 'ValidationException':
     case 'ValidationError':
+    case 'BadFilterField':
+    case 'BadFilterOp':
+    case 'NoIndexForSortField':
+    case 'ConsistentReadOnGSIRejected':
       return statusCodes.validation;
     case 'ProvisionedThroughputExceededException':
     case 'RequestLimitExceeded':

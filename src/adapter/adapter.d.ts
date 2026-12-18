@@ -718,6 +718,8 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * @throws BadFilterField when a clause names a field not in `filterable`.
    * @throws BadFilterOp when the op isn't allowlisted for that field.
+   * @throws `Error` named `ValidationError` with `code: 'BadFilterValue'` when a value doesn't
+   *   fit the op or the field's type.
    */
   applyFilter(
     params: Record<string, unknown>,

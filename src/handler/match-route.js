@@ -16,6 +16,14 @@ const splitPath = path => {
   return path.slice(start, end).split('/');
 };
 
+const decodeKey = part => {
+  try {
+    return decodeURIComponent(part);
+  } catch (err) {
+    throw Object.assign(err, {status: 400, code: 'BadKey'});
+  }
+};
+
 export const matchRoute = (method, path, methodPrefix = '-') => {
   const isHead = method === 'HEAD';
   const effectiveMethod = isHead ? 'GET' : method;
@@ -29,12 +37,12 @@ export const matchRoute = (method, path, methodPrefix = '-') => {
     return {kind: 'collectionMethod', name: parts[0].slice(methodPrefix.length), method: effectiveMethod, head: isHead};
   }
   if (parts.length === 1) {
-    return {kind: 'item', key: decodeURIComponent(parts[0]), method: effectiveMethod, head: isHead};
+    return {kind: 'item', key: decodeKey(parts[0]), method: effectiveMethod, head: isHead};
   }
   if (parts.length === 2 && isMethod(parts[1])) {
     return {
       kind: 'itemMethod',
-      key: decodeURIComponent(parts[0]),
+      key: decodeKey(parts[0]),
       name: parts[1].slice(methodPrefix.length),
       method: effectiveMethod,
       head: isHead

@@ -48,6 +48,10 @@ const withConsistentRead = (params, options) => (options?.consistent ? {...param
 // bundlers, but `.name` is stable.
 const isConditionFailure = err => err && (err.name === 'ConditionalCheckFailedException' || err.__type === 'ConditionalCheckFailedException');
 
+// A value the caller got wrong. `mapErrorStatus` maps the name to the policy's
+// validation status, and the code goes to the client.
+const validationError = (code, message) => Object.assign(new Error(message), {name: 'ValidationError', code});
+
 // Map an SDK error to a `MassOpFailureReason` enum value. Unmapped
 // errors fall through to `'Unknown'`; the original error is preserved
 // on `sdkError`.
@@ -502,7 +506,8 @@ export class Adapter {
       const createdAtField = this.createdAtField;
       for (const key of Object.keys(item)) {
         if (key.startsWith(this.technicalPrefix) && key !== versionField && key !== createdAtField) {
-          throw new Error(
+          throw validationError(
+            'ReservedField',
             `prepare: incoming field '${key}' starts with technicalPrefix '${this.technicalPrefix}' — this is an adapter-managed namespace and must not appear in caller items`
           );
         }
@@ -971,7 +976,7 @@ export class Adapter {
     const type = this._typeOfField(name);
     if (type === 'number') {
       const n = Number(value);
-      if (Number.isNaN(n)) throw new Error(`filter value for '${name}' is not a valid number: '${value}'`);
+      if (Number.isNaN(n)) throw validationError('BadFilterValue', `filter value for '${name}' is not a valid number: '${value}'`);
       return n;
     }
     // 'string' and 'binary' both passed through as-is for now; binary
@@ -1036,14 +1041,14 @@ export class Adapter {
       }
       if (c.op === 'in') {
         const vs = c.value;
-        if (!Array.isArray(vs) || vs.length === 0) throw new Error(`filter 'in' on '${c.field}' requires at least one value`);
+        if (!Array.isArray(vs) || vs.length === 0) throw validationError('BadFilterValue', `filter 'in' on '${c.field}' requires at least one value`);
         const aliases = vs.map(v => alloc.value(this.coerceFilterValue(c.field, v)));
         target.push(nameAlias + ' IN (' + aliases.join(', ') + ')');
         continue;
       }
       if (c.op === 'btw') {
         const vs = c.value;
-        if (!Array.isArray(vs) || vs.length !== 2) throw new Error(`filter 'btw' on '${c.field}' requires exactly 2 values`);
+        if (!Array.isArray(vs) || vs.length !== 2) throw validationError('BadFilterValue', `filter 'btw' on '${c.field}' requires exactly 2 values`);
         const lo = alloc.value(this.coerceFilterValue(c.field, vs[0]));
         const hi = alloc.value(this.coerceFilterValue(c.field, vs[1]));
         target.push(nameAlias + ' BETWEEN ' + lo + ' AND ' + hi);

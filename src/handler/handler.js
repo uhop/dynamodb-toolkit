@@ -16,9 +16,11 @@ import {
   buildMassResult,
   paginationLinks,
   mergePolicy,
-  mapErrorStatus
+  mapErrorStatus,
+  validateWriteBody
 } from '../rest-core/index.js';
 import {buildMassOptions} from '../rest-core/builders/build-mass-options.js';
+import {expandFields} from '../rest-core/builders/expand-fields.js';
 
 import {matchRoute} from './match-route.js';
 import {readJsonBody} from './read-json-body.js';
@@ -103,42 +105,8 @@ export const createHandler = (adapter, options = {}) => {
   const exampleFromContext = options.exampleFromContext || (() => ({}));
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
 
-  // Build adapter list options from a parsed query.
-  // Expand `*<wildcard>` tokens in a parsed fields array against this
-  // adapter's declared projections. Currently: `*keys` → the adapter's
-  // declared `keyFields` names. Unknown wildcards throw (silent
-  // pass-through would silently misroute to a non-existent attribute).
-  // Non-wildcard field names pass through; duplicates are deduped while
-  // preserving first-seen order.
-  const expandFieldsWildcards = fields => {
-    if (!fields) return fields;
-    const list = Array.isArray(fields) ? fields : [fields];
-    const hasWildcard = list.some(f => typeof f === 'string' && f.startsWith('*'));
-    if (!hasWildcard) return fields;
-    const seen = new Set();
-    const out = [];
-    const push = f => {
-      if (!seen.has(f)) {
-        seen.add(f);
-        out.push(f);
-      }
-    };
-    for (const f of list) {
-      if (typeof f === 'string' && f.startsWith('*')) {
-        if (f === '*keys') {
-          for (const kf of adapter.keyFields || []) push(kf.name);
-        } else {
-          throw new Error(`Unknown fields wildcard '${f}'. Supported: '*keys'.`);
-        }
-      } else {
-        push(f);
-      }
-    }
-    return out;
-  };
-
   const buildListOptions = query => {
-    const fields = expandFieldsWildcards(parseFields(query.fields));
+    const fields = expandFields(parseFields(query.fields), adapter.keyFields);
     const search = parseSearch(query.search);
     const filter = parseFilter(query);
     const paging = parsePaging(query, {defaultLimit: policy.defaultLimit, maxLimit: policy.maxLimit, maxOffset: policy.maxOffset});
@@ -221,7 +189,7 @@ export const createHandler = (adapter, options = {}) => {
   };
 
   const handlePost = async (req, res) => {
-    const body = await readJsonBody(req, maxBodyBytes);
+    const body = validateWriteBody(await readJsonBody(req, maxBodyBytes));
     await adapter.post(body);
     sendNoContent(res);
   };
@@ -340,7 +308,7 @@ export const createHandler = (adapter, options = {}) => {
   };
 
   const handleItemPut = async (req, res, key, query) => {
-    const body = /** @type {Record<string, unknown> | null | undefined} */ (await readJsonBody(req, maxBodyBytes));
+    const body = /** @type {Record<string, unknown>} */ (validateWriteBody(await readJsonBody(req, maxBodyBytes)));
     const force = parseFlag(query.force);
     // Merge URL key into body so the user need not repeat it
     const merged = {...body, ...key};
@@ -349,7 +317,7 @@ export const createHandler = (adapter, options = {}) => {
   };
 
   const handleItemPatch = async (req, res, key) => {
-    const body = /** @type {Record<string, unknown> | null | undefined} */ (await readJsonBody(req, maxBodyBytes));
+    const body = /** @type {Record<string, unknown>} */ (validateWriteBody(await readJsonBody(req, maxBodyBytes)));
     const {patch, options} = parsePatch(body, {metaPrefix: policy.metaPrefix});
     await adapter.patch(key, patch, options);
     sendNoContent(res);

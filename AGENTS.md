@@ -168,7 +168,7 @@ Each module is independently importable via the `exports` map; consumers can use
 
 ### Errors
 
-All domain errors extend `ToolkitError` (which extends `Error`). `err.name` matches the class name for non-`instanceof` discrimination. Some errors carry `.status` which short-circuits the REST handler's error mapping.
+All domain errors extend `ToolkitError` (which extends `Error`). `err.name` matches the class name for non-`instanceof` discrimination. A request the client got wrong is a 4xx with a `code`, never a 500: malformed input throws with `status: 400`, and a refusal that depends on the adapter's declaration goes through `mapErrorStatus` by name to `policy.statusCodes.validation` (`validationError` in `adapter.js`). `tests/test-rest-bad-requests.js` holds the table for every port.
 
 - `ConsistentReadOnGSIRejected` — `ConsistentRead: true` on a GSI (DynamoDB rejects).
 - `NoIndexForSortField` — `?sort=<field>` has no matching declared index (toolkit does not in-memory-sort).

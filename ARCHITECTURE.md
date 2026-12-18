@@ -68,7 +68,7 @@ User hooks compose **around** the built-in steps — the built-in runs first, th
 
 ## Errors
 
-All domain errors extend `ToolkitError` (which extends `Error`); `err.name` matches the class name for non-`instanceof` discrimination, and some carry `.status` to short-circuit the REST handler's error mapping. The set: `ConsistentReadOnGSIRejected`, `NoIndexForSortField`, `BadFilterField`, `BadFilterOp`, `KeyFieldChanged`, `CreatedAtFieldNotDeclared`, `CascadeNotDeclared`, `IndexKeyNotUnique`, `TableVerificationFailed`, `TransactionLimitExceededError`.
+All domain errors extend `ToolkitError` (which extends `Error`); `err.name` matches the class name for non-`instanceof` discrimination, and `mapErrorStatus` maps the ones a request can cause to `policy.statusCodes.validation`. The set: `ConsistentReadOnGSIRejected`, `NoIndexForSortField`, `BadFilterField`, `BadFilterOp`, `KeyFieldChanged`, `CreatedAtFieldNotDeclared`, `CascadeNotDeclared`, `IndexKeyNotUnique`, `TableVerificationFailed`, `TransactionLimitExceededError`.
 
 ## Layout
 

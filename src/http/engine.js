@@ -22,6 +22,7 @@ import {
   validateWriteBody
 } from '../rest-core/index.js';
 import {buildMassOptions} from '../rest-core/builders/build-mass-options.js';
+import {expandFields} from '../rest-core/builders/expand-fields.js';
 import {matchRoute} from '../handler/index.js';
 
 const json = (status, body) => ({type: 'json', status, body});
@@ -62,13 +63,19 @@ export const createEngine = (adapter, options = {}) => {
     error: err
   });
 
+  const listOptionsOf = query => {
+    const opts = buildListOptions(query, policy);
+    if (opts.fields) opts.fields = expandFields(opts.fields, adapter.keyFields);
+    return opts;
+  };
+
   const makeExample = (ctx, body) => exampleFromContext({query: ctx.query, body, adapter, ...ctx.extra});
 
   // --- collection-level handlers ---
 
   const handleGetAll = async ctx => {
     /** @type {import('../index.js').ListOptions} */
-    const opts = buildListOptions(ctx.query, policy);
+    const opts = listOptionsOf(ctx.query);
     const {index, descending} = resolveSort(ctx.query, sortableIndices);
     if (descending) opts.descending = true;
     const example = makeExample(ctx, null);
@@ -112,7 +119,7 @@ export const createEngine = (adapter, options = {}) => {
   };
 
   const handleDeleteAll = async ctx => {
-    const opts = buildListOptions(ctx.query, policy);
+    const opts = listOptionsOf(ctx.query);
     const {index} = resolveSort(ctx.query, sortableIndices);
     const example = makeExample(ctx, null);
     // Delete-all footgun guard: an unscoped DELETE / must be explicit.
@@ -189,7 +196,7 @@ export const createEngine = (adapter, options = {}) => {
   const handleCloneAll = async ctx => {
     const body = await ctx.getBody();
     const overlay = overlayOf(body);
-    const opts = buildListOptions(ctx.query, policy);
+    const opts = listOptionsOf(ctx.query);
     const {index} = resolveSort(ctx.query, sortableIndices);
     const example = makeExample(ctx, body);
     const massOpts = buildMassOptions(ctx.query, opts);
@@ -201,7 +208,7 @@ export const createEngine = (adapter, options = {}) => {
   const handleMoveAll = async ctx => {
     const body = await ctx.getBody();
     const overlay = overlayOf(body);
-    const opts = buildListOptions(ctx.query, policy);
+    const opts = listOptionsOf(ctx.query);
     const {index} = resolveSort(ctx.query, sortableIndices);
     const example = makeExample(ctx, body);
     const massOpts = buildMassOptions(ctx.query, opts);

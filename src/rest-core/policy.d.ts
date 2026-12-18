@@ -82,10 +82,12 @@ export type RestPolicyOverrides = Omit<Partial<RestPolicy>, 'envelope' | 'status
 export const defaultPolicy: RestPolicy;
 
 /**
- * Map an SDK error to an HTTP status code per the policy's `statusCodes`.
+ * Map an error to an HTTP status code per the policy's `statusCodes`.
  * Recognized names: `ConditionalCheckFailedException`,
  * `TransactionCanceledException`, `TransactionConflictException` → consistency;
- * `ValidationException` / `ValidationError` → validation;
+ * `ValidationException` / `ValidationError`, and the toolkit's refusals of a request
+ * (`BadFilterField`, `BadFilterOp`, `NoIndexForSortField`,
+ * `ConsistentReadOnGSIRejected`) → validation;
  * `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → throttle;
  * 5xx SDK errors → transient; everything else → internal.
  *

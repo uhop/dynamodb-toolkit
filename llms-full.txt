@@ -532,7 +532,7 @@ const defaultPolicy = {
 ```
 
 - `confirmMassDelete` — delete-all footgun guard. When `true` (default), `DELETE /` with no scoping (no filter, no search, empty `exampleFromContext`) is rejected with `400 UnscopedMassDelete` unless the request carries `?confirm=true`. Set `false` to restore the unguarded pre-3.8 behavior.
-- `mapErrorStatus(err, statusCodes?)` → `number`. Recognised SDK names: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → `consistency`; `ValidationException` / `ValidationError` → `validation`; `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → `throttle`; 5xx SDK → `transient`; everything else → `internal`. Toolkit errors with a `.status` property short-circuit (used by `validateWriteBody`'s `{status: 400, code: 'BadBody'}`).
+- `mapErrorStatus(err, statusCodes?)` → `number`. Recognised SDK names: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → `consistency`; `ValidationException` / `ValidationError`, and the toolkit's `BadFilterField` / `BadFilterOp` / `NoIndexForSortField` / `ConsistentReadOnGSIRejected` → `validation`; `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → `throttle`; 5xx SDK → `transient`; everything else → `internal`. Toolkit errors with a `.status` property short-circuit (used by `validateWriteBody`'s `{status: 400, code: 'BadBody'}`).
 - `mergePolicy(overrides)` → deep-merged `RestPolicy`. `envelope` and `statusCodes` merge key-by-key; everything else is shallow-merged. The override shape is `RestPolicyOverrides` — `envelope` / `statusCodes` overrides are themselves partial.
 
 ### 6.4 ListOptionsBase
@@ -640,7 +640,7 @@ Wire casing convention: multi-word query params are kebab-case (`max-items`); en
 
 ### 7.3 Error mapping
 
-Per `policy.statusCodes`. Default: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → 409, `ValidationException` → 422, `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → 429, 5xx SDK or `InternalServerError` → 503, anything else → 500. Toolkit errors carry `.status`; the handler respects that before running `mapErrorStatus`.
+Per `policy.statusCodes`. Default: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → 409, `ValidationException` and the toolkit's refusals of a request (`BadFilterField`, `BadFilterOp`, `BadFilterValue`, `ReservedField`, `NoIndexForSortField`, `ConsistentReadOnGSIRejected`) → 422, `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → 429, 5xx SDK or `InternalServerError` → 503, anything else → 500. An error with its own `.status` keeps it, and malformed input has 400: `BadBody`, `BadJsonBody`, `BadLoadBody`, `BadPatch` (an incomplete `_arrayOps` entry or a `_delete` entry that isn't a path), `BadFields` (an unknown wildcard), `BadKey` (a malformed percent-encoding in the path), `BadCursor`, `BadFormat`, `BadSearch`.
 
 `policy.errorBody` builds the response body. Default returns `{code, message}`.
 
@@ -838,7 +838,7 @@ The toolkit does NOT auto-write `createdAtField`. Use `stampCreatedAtISO` / `sta
 
 ## 13. Error classes
 
-All extend `ToolkitError` (which extends `Error`). `err.name` matches the class name for `name`-based discrimination. Toolkit errors with `.status` short-circuit the handler's default error mapping.
+All extend `ToolkitError` (which extends `Error`). `err.name` matches the class name for `name`-based discrimination. `mapErrorStatus` maps the ones that a request can cause to the policy's `validation` status (422).
 
 ```ts
 class ConsistentReadOnGSIRejected extends ToolkitError { indexName: string; }

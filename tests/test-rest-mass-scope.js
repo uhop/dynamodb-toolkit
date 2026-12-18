@@ -4,18 +4,9 @@
 
 import test from 'tape-six';
 import {Adapter} from 'dynamodb-toolkit';
-import {createHandler} from 'dynamodb-toolkit/handler';
-import {createExpressAdapter} from 'dynamodb-toolkit/express';
-import {createKoaAdapter} from 'dynamodb-toolkit/koa';
-import {createFetchAdapter} from 'dynamodb-toolkit/fetch';
-import {createLambdaAdapter} from 'dynamodb-toolkit/lambda';
 
 import {makeMockClient} from './helpers/mock-client.js';
-import {withServer} from './helpers/withServer.js';
-import {withExpressServer} from './helpers/with-express-server.js';
-import {withKoaServer} from './helpers/with-koa-server.js';
-import {withFetchHandler} from './helpers/with-fetch-handler.js';
-import {withLambdaHandler, readJsonResult} from './helpers/with-lambda-handler.js';
+import {PORTS} from './helpers/rest-ports.js';
 
 const TABLE = 'Planets';
 
@@ -24,22 +15,6 @@ const ROWS = [
   {name: 'mars', status: 'live', '-search-name': 'mars'},
   {name: 'venus', status: 'live', '-search-name': 'venus'}
 ];
-
-const overHttp = base => (path, init) => fetch(base + path, init);
-
-const PORTS = {
-  handler: (adapter, options, fn) => withServer(createHandler(adapter, options), base => fn(overHttp(base))),
-  express: (adapter, options, fn) => withExpressServer(createExpressAdapter(adapter, options), base => fn(overHttp(base))),
-  koa: (adapter, options, fn) => withKoaServer(createKoaAdapter(adapter, options), base => fn(overHttp(base))),
-  fetch: (adapter, options, fn) => withFetchHandler(createFetchAdapter(adapter, options), fn),
-  lambda: (adapter, options, fn) =>
-    withLambdaHandler(createLambdaAdapter(adapter, options), client =>
-      fn(async (path, init) => {
-        const res = await client(path, init);
-        return {status: res.statusCode, json: async () => readJsonResult(res)};
-      })
-    )
-};
 
 const overlay = {headers: {'content-type': 'application/json'}, body: JSON.stringify({seen: true})};
 

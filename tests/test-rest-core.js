@@ -796,7 +796,7 @@ test('createHandler: ?fields=*keys,extra dedups + expands', async t => {
   t.deepEqual(capturedOpts.fields, ['state', 'rentalName', 'climate']);
 });
 
-test('createHandler: unknown wildcard returns 500 (from thrown Error)', async t => {
+test('createHandler: unknown wildcard returns 400 BadFields', async t => {
   const adapter = makeTestAdapter();
   const handler = createHandler(adapter);
   const req = makeFakeReq('GET', '/?fields=*unknown');
@@ -804,9 +804,9 @@ test('createHandler: unknown wildcard returns 500 (from thrown Error)', async t 
   const p = handler(req, res);
   await waitForResponse(res);
   await p;
-  // Unknown wildcard → generic Error → 500 via mapErrorStatus default.
-  t.equal(res.statusCode, 500);
+  t.equal(res.statusCode, 400);
   const body = JSON.parse(res.body);
+  t.equal(body.code, 'BadFields');
   t.matchString(body.message || body.error || JSON.stringify(body), /\*unknown/);
 });
 
