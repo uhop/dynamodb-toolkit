@@ -71,7 +71,7 @@ await adapter.delete({name: 'Alderaan'});
 
 ### Hooks
 
-- `prepare(item, isPatch?)` — pre-write transform. Built-in step adds structural key, searchable mirrors, and `typeField`, and drops `undefined` or `null` key attributes of `sparse: true` indices (`versionField` init happens in `post`). User override runs last. Patches run only the `technicalPrefix` check and the mirrors.
+- `prepare(item, isPatch?)` — pre-write transform. Built-in step adds structural key, searchable mirrors, and `typeField`, and drops `undefined` or `null` key attributes of `sparse: true` indices (`versionField` init happens in `post`). User override runs last. Patches run only the `technicalPrefix` check and the mirrors; a patch that deletes a searchable field or sets it to `null` removes the mirror.
 - `prepareKey(key, index?)` — identity default; the Adapter restricts to `keyFields`/index key schema afterwards.
 - `prepareListInput(example, index?)` — supplies `KeyConditionExpression` / `IndexName` for list ops.
 - `updateInput(input, {name, force?})` — last-chance mutation of the built SDK Command input.
@@ -240,7 +240,7 @@ Mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (sof
 - `?fields=name,climate` — projection (`?fields=*keys` wildcard = keysOnlyFields).
 - `?search=tatooine` — free-form substring over `searchable` mirrors.
 - `?eq-field=value` / `?in-field=,a,b,c` / `?btw-year=-2020-2024` / `?ex-optional=` / `?nx-optional=` — structured filter grammar (Option W).
-- `?sort=name` / `?sort=-name` — ascending / descending; resolved via `sortableIndices`.
+- `?sort=name` / `?sort=-name` — ascending / descending; resolved via `sortableIndices`, which defaults to the sort keys of the declared `indices`. Another field is `422 NoIndexForSortField`.
 - `?offset=N&limit=N` — offset pagination (clamped by `policy.maxOffset` / `policy.maxLimit`).
 - `?cursor[=token]` — cursor pagination on `GET /` (constant cost per page; no `total`, no links). Malformed tokens → `400 BadCursor`.
 - `?format=jsonl` — NDJSON list output on `GET /` (`json` is the default; anything else → `400 BadFormat`).

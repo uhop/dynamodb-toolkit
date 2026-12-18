@@ -83,7 +83,7 @@ When any of `technicalPrefix`, `structuralKey`, `searchable`, `typeField`, or a 
 
 1. Validates no user field starts with `technicalPrefix` (`versionField` and `createdAtField` excepted).
 2. Composes the **structural key** (contiguous-from-start `keyFields` joined by `separator`, zero-padded per `width` on `{type: 'number'}` components).
-3. Writes `searchable` mirror columns (`searchablePrefix + field` → lowercased value) for each field the body carries.
+3. Writes `searchable` mirror columns (`searchablePrefix + field` → lowercased value) for each field the body carries. `patch` removes the mirror of a field that it deletes or sets to `null`; after an `arrayOps` change the mirror keeps its old value.
 4. Writes `typeField = typeOf(item)` when `typeField` is declared and the field isn't already set by the user.
 5. Drops each key attribute of a `sparse: true` index that is `undefined` or `null`, so the item stays out of the index instead of failing the write (DynamoDB rejects a NULL index key). Any truthy `sparse` counts as `true`; the `{onlyWhen}` predicate form was never implemented and is retracted, so a per-item rule belongs in the user's `prepare` hook.
 
@@ -509,7 +509,7 @@ Framework-agnostic helpers. Each parser accepts the raw query value (string or a
 - `buildErrorBody(err, {includeDebug?, errorId?})` → `{code, message, errorId?, stack?}`
 - `paginationLinks(offset, limit, total, urlBuilder?)` → `{prev: string | null, next: string | null}` — `urlBuilder` is `({offset, limit}) => string`.
 - `buildListOptions(query, policy)` → `ListOptionsBase` — composes `parseFields` / `parseSearch` / `parseFilter` / `parsePaging` / `parseFlag` under policy's pagination caps. Returns `{offset, limit, consistent, needTotal, fields?, filter?, search?}` ready for `adapter.getList`. Recognises `?fields=*keys` wildcard → `keysOnly: true`.
-- `resolveSort(query, sortableIndices?)` → `{index, descending}` — resolves `?sort=-name` to `{index: sortableIndices.name, descending: true}`. Unmapped / missing fields → `{index: undefined, descending: false}`.
+- `resolveSort(query, sortableIndices?)` → `{index, descending}` — resolves `?sort=-name` to `{index: sortableIndices.name, descending: true}`. No `?sort=` → `{index: undefined, descending: false}`; a field with no entry throws `NoIndexForSortField`.
 - `stripMount(pathname, mountPath?)` → `string | null` — returns the pathname tail when the request is under `mountPath`, else `null`. Normalizes trailing slash so `'/planets/'` and `'/planets'` behave identically. Empty / missing `mountPath` means "mount at root."
 - `validateWriteBody(body, {allowEmpty?, allowArray?}?)` → `body` — throws `{status: 400, code: 'BadBody'}` when `body` is non-object (or null/array without the matching option). Use on write-shaped routes where `{...body, ...key}` would silently accept `null` (writes key-only) or arrays (writes `{"0": …}`).
 
@@ -626,7 +626,7 @@ Method prefix `-` is configurable via `policy.methodPrefix`. `keyFromPath` defau
 - `?fields=name,climate` — projection. `?fields=*keys` → `keysOnlyFields`.
 - `?search=tatooine` — free-form substring over `searchable` mirrors.
 - `?<op>-<field>=<value>` — structured filter grammar (§6.5).
-- `?sort=name` / `?sort=-name` — ascending / descending; resolved via `sortableIndices`.
+- `?sort=name` / `?sort=-name` — ascending / descending; resolved via `sortableIndices`, which defaults to the sort keys of the declared `indices`. Another field is `422 NoIndexForSortField`.
 - `?offset=N&limit=N` — offset pagination (clamped by `policy.maxOffset` / `policy.maxLimit`).
 - `?cursor[=token]` — cursor pagination on `GET /`; malformed tokens → `400 BadCursor`.
 - `?format=jsonl` — NDJSON list output on `GET /` (`json` default; anything else → `400 BadFormat`).

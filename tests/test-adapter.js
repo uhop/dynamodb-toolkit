@@ -4354,3 +4354,56 @@ test('put: a version that is not a finite number is refused, and a numeric strin
   await adapter.put({name: 'earth', _v: '3'});
   t.equal(sent[0].Item._v, 4);
 });
+
+// --- the search mirror of a field that a patch removes ---
+
+const removedBy = ({UpdateExpression, ExpressionAttributeNames: names}) =>
+  (/REMOVE (.+?)(?= (?:SET|ADD) |$)/.exec(UpdateExpression)?.[1].split(', ') || []).map(alias => names[alias]);
+
+test('patch: deleting a searchable field removes its mirror', async t => {
+  for (const overrides of [{}, {technicalPrefix: undefined, versionField: undefined}]) {
+    const {adapter, sent} = makeManagedAdapter(overrides);
+    await adapter.patch({name: 'earth'}, {mass: 5}, {delete: ['climate', 'moons']});
+    t.deepEqual(removedBy(sent[0]), ['climate', 'moons', '_search-climate']);
+  }
+});
+
+test('patch: setting a searchable field to null removes its mirror', async t => {
+  const {adapter, sent} = makeManagedAdapter();
+  await adapter.patch({name: 'earth'}, {climate: null});
+  t.deepEqual(removedBy(sent[0]), ['_search-climate']);
+  t.ok(Object.values(sent[0].ExpressionAttributeValues).includes(null), 'the field is set to null');
+});
+
+test('patch: a mirror is removed only with its field', async t => {
+  const {adapter, sent} = makeManagedAdapter();
+  await adapter.patch({name: 'earth'}, {climate: 'Cold'}, {delete: ['moons', 'climate.zone']});
+  t.deepEqual(removedBy(sent[0]).includes('_search-climate'), false);
+  t.ok(Object.values(sent[0].ExpressionAttributeValues).includes('cold'), 'the mirror follows the new value');
+});
+
+test('patch: a mirror that the prepare hook writes is not removed', async t => {
+  const {adapter, sent} = makeManagedAdapter({
+    hooks: {prepare: (item, isPatch) => (isPatch ? {...item, '_search-climate': 'unknown'} : item)}
+  });
+  await adapter.patch({name: 'earth'}, {climate: null});
+  t.deepEqual(removedBy(sent[0]), []);
+  t.ok(Object.values(sent[0].ExpressionAttributeValues).includes('unknown'));
+});
+
+test('patch: a mirror can be named with its field', async t => {
+  for (const [patch, options] of [
+    [{}, {delete: ['climate', '_search-climate']}],
+    [{climate: null}, {delete: ['_search-climate']}]
+  ]) {
+    const {adapter, sent} = makeManagedAdapter();
+    await adapter.patch({name: 'earth'}, patch, options);
+    t.equal(removedBy(sent[0]).filter(name => name === '_search-climate').length, 1);
+  }
+});
+
+test('patch: a Raw patch leaves the mirror to the caller', async t => {
+  const {adapter, sent} = makeManagedAdapter();
+  await adapter.patch({name: 'earth'}, raw({mass: 5}), {delete: ['climate']});
+  t.deepEqual(removedBy(sent[0]), ['climate']);
+});

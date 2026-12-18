@@ -339,13 +339,19 @@ export interface PutOptions {
 /** Options for `patch`. */
 export interface PatchOptions {
   /**
-   * Paths to REMOVE from the item. A path under the adapter's `technicalPrefix`
-   * is refused (`code: 'ReservedField'`) unless the patch is a `Raw`.
+   * Paths to REMOVE from the item. The search mirror of a `searchable` field goes
+   * with the field, here and when the patch sets the field to `null`.
+   *
+   * Another path under the adapter's `technicalPrefix` is refused
+   * (`code: 'ReservedField'`). A `Raw` patch removes the paths as they are.
    */
   delete?: string[];
   /** Path separator. Default `'.'`. */
   separator?: string;
-  /** Atomic array / Set operations. Their paths are checked as those in `delete`. */
+  /**
+   * Atomic array / Set operations. A path under `technicalPrefix` is refused, as
+   * in `delete`. The search mirror of a changed field keeps its old value.
+   */
   arrayOps?: ArrayOp[];
   /** Extra condition clauses. */
   conditions?: ConditionClause[];

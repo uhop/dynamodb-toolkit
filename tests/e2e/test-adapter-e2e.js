@@ -106,6 +106,21 @@ test('e2e: getByKeys is length-preserving with undefined at misses', async t => 
   t.equal(items[2]?.name, 'Tatooine');
 });
 
+test('e2e: a search no longer finds a field that a patch removed', async t => {
+  if (skipIfNoDocker(t)) return;
+  const found = async () => (await ctx.adapter.getListByParams({}, {search: 'plasma', limit: 10})).data.map(({name}) => name);
+  for (const [patch, options] of [
+    [{}, {delete: ['climate']}],
+    [{climate: null}, undefined]
+  ]) {
+    await ctx.adapter.put({name: 'Mirror', climate: 'Plasma storms'}, {force: true});
+    t.deepEqual(await found(), ['Mirror']);
+    await ctx.adapter.patch({name: 'Mirror'}, patch, options);
+    t.deepEqual(await found(), []);
+  }
+  await ctx.adapter.delete({name: 'Mirror'});
+});
+
 // --- write / read round-trip ---
 
 test('e2e: post creates new item; second post throws ConditionalCheckFailed', async t => {

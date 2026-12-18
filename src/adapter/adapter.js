@@ -1162,11 +1162,20 @@ export class Adapter {
     return {action: 'put', params: cleanParams(p)};
   }
 
+  // The search mirrors of the fields that a patch deletes or sets to null.
+  _orphanedMirrors(payload, options) {
+    const deleted = options?.delete || [];
+    return Object.keys(this.searchable)
+      .filter(field => payload[field] === null || deleted.includes(field))
+      .map(field => this.searchablePrefix + field);
+  }
+
   // `delete` and `arrayOps` name fields that `prepare` never sees.
-  _checkPatchPaths(options) {
+  _checkPatchPaths(options, orphans) {
     const prefix = this.technicalPrefix;
     if (!prefix) return;
-    const paths = [...(options?.delete || []), ...(options?.arrayOps || []).map(({path}) => path)];
+    const deleted = (options?.delete || []).filter(path => !orphans.includes(path));
+    const paths = [...deleted, ...(options?.arrayOps || []).map(({path}) => path)];
     const reserved = paths.find(path => path.startsWith(prefix));
     if (reserved !== undefined) throw validationError('ReservedField', `patch: '${reserved}' starts with technicalPrefix '${prefix}' and is adapter-managed`);
   }
@@ -1174,12 +1183,15 @@ export class Adapter {
   /** @returns {Promise<{action: 'patch', params: any}>} */
   async makePatch(key, patch, options) {
     let payload;
+    let removed = options?.delete;
     if (patch instanceof Raw) {
       payload = {...patch.item};
     } else {
-      this._checkPatchPaths(options);
       await this._validate(patch, true);
       payload = {...this.hooks.prepare(patch, true)};
+      const orphans = this._orphanedMirrors(payload, options);
+      this._checkPatchPaths(options, orphans);
+      if (orphans.length) removed = [...new Set([...(removed || []), ...orphans.filter(mirror => !(mirror in payload))])];
     }
     for (const field of this.keyFields) delete payload[field.name];
     // User is not allowed to set the version field directly — it's
@@ -1201,7 +1213,7 @@ export class Adapter {
       p = this._checkExistence(p);
     }
     if (options?.conditions) p = buildCondition(options.conditions, p);
-    p = buildUpdate(payload, {delete: options?.delete, separator: options?.separator, arrayOps: options?.arrayOps}, p);
+    p = buildUpdate(payload, {delete: removed, separator: options?.separator, arrayOps: options?.arrayOps}, p);
     // Auto-increment the version via an ADD clause on the UpdateExpression.
     // ADD is atomic on the server; also correctly initialises the attribute
     // from absent → 1 (DynamoDB treats missing numeric counters as 0 for ADD).
