@@ -818,8 +818,9 @@ export class Adapter {
     return {item: {...item, [this.versionField]: next}, observed};
   }
 
-  // Merge the optimistic-concurrency condition
-  // `attribute_not_exists(<pk>) OR <versionField> = :v` into params.
+  // Merge the optimistic-concurrency condition of a `put`,
+  // `attribute_not_exists(<pk>) OR <versionField> = :v`, into params. A `put`
+  // writes a whole item, so it can create one; an update takes `_requireVersion`.
   // When `observed` is undefined (first write), we still emit the
   // `attribute_not_exists` guard so a racing insert by another writer
   // surfaces as a CCF. When `observed` is a number, the `OR` branch
@@ -845,6 +846,28 @@ export class Adapter {
     }
     params.ExpressionAttributeNames = names;
 
+    params.ConditionExpression = params.ConditionExpression ? `(${condition}) AND (${params.ConditionExpression})` : condition;
+    return params;
+  }
+
+  // Merge a condition that the item exists at `version`, or exists with no
+  // version when that is undefined. `UpdateItem` creates an absent item, so no
+  // branch may let one pass.
+  _requireVersion(params, version) {
+    if (version === undefined) params = this._checkExistence(params);
+    const names = params.ExpressionAttributeNames || {};
+    const alias = '#vf' + Object.keys(names).length;
+    names[alias] = this.versionField;
+    params.ExpressionAttributeNames = names;
+
+    let condition = `attribute_not_exists(${alias})`;
+    if (version !== undefined) {
+      const values = params.ExpressionAttributeValues || {};
+      const valueAlias = ':vfv' + Object.keys(values).length;
+      values[valueAlias] = Number(version);
+      params.ExpressionAttributeValues = values;
+      condition = `${alias} = ${valueAlias}`;
+    }
     params.ConditionExpression = params.ConditionExpression ? `(${condition}) AND (${params.ConditionExpression})` : condition;
     return params;
   }
@@ -1225,7 +1248,7 @@ export class Adapter {
     // existence but not on version (the version still ADDs +1 via
     // `_addVersionIncrement` below).
     if (this.versionField && options?.expectedVersion !== undefined) {
-      p = this._addVersionCondition(p, options.expectedVersion);
+      p = this._requireVersion(p, options.expectedVersion);
     } else {
       p = this._checkExistence(p);
     }
@@ -1249,18 +1272,7 @@ export class Adapter {
     // Delete conditions on the version only when the caller supplied
     // `expectedVersion`. Plain delete (no OC) remains unconditional —
     // deletes are idempotent on absent items anyway. No increment.
-    if (this.versionField && options?.expectedVersion !== undefined) {
-      const names = p.ExpressionAttributeNames || {};
-      const values = p.ExpressionAttributeValues || {};
-      const vfAlias = '#vf' + Object.keys(names).length;
-      names[vfAlias] = this.versionField;
-      const vAlias = ':vfv' + Object.keys(values).length;
-      values[vAlias] = Number(options.expectedVersion);
-      p.ExpressionAttributeNames = names;
-      p.ExpressionAttributeValues = values;
-      const condition = `${vfAlias} = ${vAlias}`;
-      p.ConditionExpression = p.ConditionExpression ? `(${condition}) AND (${p.ConditionExpression})` : condition;
-    }
+    if (this.versionField && options?.expectedVersion !== undefined) p = this._requireVersion(p, options.expectedVersion);
     if (options?.conditions) p = buildCondition(options.conditions, p);
     if (options?.returnFailedItem) p.ReturnValuesOnConditionCheckFailure = 'ALL_OLD';
     p = this.hooks.updateInput(p, {name: 'delete'});
@@ -1335,7 +1347,7 @@ export class Adapter {
     }
 
     if (this.versionField) {
-      p = this._addVersionCondition(p, observedVersion);
+      p = this._requireVersion(p, observedVersion);
     } else {
       p = this._checkExistence(p);
     }
@@ -1358,7 +1370,9 @@ export class Adapter {
     // diff can save RCU. When projected, the diff is restricted to those
     // fields plus whatever `prepare` touches (structural key, searchable
     // mirrors) — the toolkit re-adds them, so they are never missed.
-    const rawResult = await this.getByKey(key, options?.readFields, {...options, reviveItems: false});
+    const readFields = options?.readFields;
+    const addVersion = !!this.versionField && !!readFields && !readFields.includes(this.versionField);
+    const rawResult = await this.getByKey(key, addVersion ? [...readFields, this.versionField] : readFields, {...options, reviveItems: false});
     if (rawResult === undefined) return undefined;
     const rawItem = rawResult instanceof Raw ? rawResult.item : rawResult;
 
@@ -1466,12 +1480,7 @@ export class Adapter {
         const key = this._restrictKey(item);
         const version = this.versionField ? item[this.versionField] : undefined;
         try {
-          // `exists` is explicit: the version condition lets an absent item pass.
-          await this.patch(new Raw(key), patch, {
-            ...patchOptions,
-            expectedVersion: version,
-            conditions: [{path: this.keyFields[0].name, op: 'exists'}]
-          });
+          await this.patch(new Raw(key), patch, {...patchOptions, expectedVersion: version});
           ++processed;
         } catch (err) {
           if (!isConditionFailure(err)) {

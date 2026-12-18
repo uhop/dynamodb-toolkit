@@ -1270,7 +1270,8 @@ test('patch: with expectedVersion conditions + ADD increments version', async t 
   const up = sent[0];
   t.matchString(up.input.UpdateExpression, /SET /);
   t.matchString(up.input.UpdateExpression, /ADD /);
-  t.matchString(up.input.ConditionExpression, /attribute_not_exists.*OR.*=/);
+  t.notOk(/attribute_not_exists/.test(up.input.ConditionExpression), 'an absent item does not pass');
+  t.matchString(up.input.ConditionExpression, /^#vf\d+ = :vfv\d+$/);
   const values = up.input.ExpressionAttributeValues || {};
   t.ok(Object.values(values).includes(2), 'expectedVersion in condition values');
   t.ok(Object.values(values).includes(1), 'ADD clause uses +1');
@@ -1345,7 +1346,8 @@ test('edit: auto-reads observed version, conditions on it, increments', async t 
   const up = sent.find(c => c.constructor.name === 'UpdateCommand');
   t.ok(up, 'UpdateCommand emitted');
   t.matchString(up.input.UpdateExpression, /ADD /);
-  t.matchString(up.input.ConditionExpression, /attribute_not_exists.*OR.*=/);
+  t.notOk(/attribute_not_exists/.test(up.input.ConditionExpression), 'an absent item does not pass');
+  t.matchString(up.input.ConditionExpression, /^#vf\d+ = :vfv\d+$/);
   const values = up.input.ExpressionAttributeValues || {};
   t.ok(Object.values(values).includes(5), 'observed version = 5');
   t.equal(result?._version, 6, 'returned item reflects incremented version');
@@ -4695,7 +4697,8 @@ test('patchListByParams: versionField holds each row to the version it read', as
     [{key: {name: 'b'}, reason: 'VersionConflict'}]
   );
   t.ok(Object.values(updates[0].ExpressionAttributeValues).includes(3));
-  for (const {ConditionExpression} of updates) t.matchString(ConditionExpression, /attribute_exists\(/, 'never brings a deleted row back');
+  t.matchString(updates[0].ConditionExpression, /^#vf\d+ = :vfv\d+$/);
+  t.matchString(updates[2].ConditionExpression, /^attribute_exists\(/, 'a row with no version has to exist');
 });
 
 test('patchListByParams: a refused patch reads nothing', async t => {

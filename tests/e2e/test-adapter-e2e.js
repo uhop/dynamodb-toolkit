@@ -348,3 +348,88 @@ test('e2e: getByIndex finds a row through a keys-only and a full-projection GSI'
     await ctx.client.send(new DeleteTableCommand({TableName: table}));
   }
 });
+
+const VERSIONED = {keyFields: ['name'], technicalPrefix: '_', versionField: '_v'};
+
+const errorOf = async promise => {
+  try {
+    await promise;
+  } catch (err) {
+    return err.name;
+  }
+  return null;
+};
+
+test('e2e: versionField: a patch at a version never brings a deleted item back', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, ...VERSIONED});
+  const key = {name: 'deleted-patch'};
+  await adapter.post({...key, mass: 1, crew: 'x'});
+  t.equal(await errorOf(adapter.patch(key, {mass: 2}, {expectedVersion: 7})), 'ConditionalCheckFailedException', 'another version');
+  t.equal(await errorOf(adapter.patch(key, {mass: 2}, {expectedVersion: 1})), null, 'the version');
+  t.deepEqual(await adapter.getByKey(key), {...key, mass: 2, crew: 'x', _v: 2});
+
+  await adapter.delete(key);
+  t.equal(await errorOf(adapter.patch(key, {mass: 3}, {expectedVersion: 2})), 'ConditionalCheckFailedException');
+  t.equal(await adapter.getByKey(key), undefined);
+});
+
+test('e2e: versionField: an edit never brings a deleted item back', async t => {
+  if (skipIfNoDocker(t)) return;
+  const plain = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name']});
+  // The hook runs between the read of an edit and its write.
+  const checkConsistency = async ({params}) => {
+    await plain.delete(params.Key);
+    return null;
+  };
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, ...VERSIONED, hooks: {checkConsistency}});
+  for (const stored of [
+    {name: 'deleted-edit', mass: 1, _v: 4},
+    {name: 'deleted-edit', mass: 1}
+  ]) {
+    const key = {name: stored.name};
+    const edit = item => ({...item, mass: 2});
+    await plain.put(stored, {force: true});
+    t.equal(await errorOf(adapter.edit(key, edit)), 'ConditionalCheckFailedException', JSON.stringify(stored));
+    t.equal(await plain.getByKey(key), undefined);
+
+    await plain.put(stored, {force: true});
+    const byKey = {
+      KeyConditionExpression: '#n = :n',
+      ExpressionAttributeNames: {'#n': 'name'},
+      ExpressionAttributeValues: {':n': stored.name}
+    };
+    const r = await adapter.editListByParams({TableName: ctx.tableName, ...byKey}, edit);
+    t.deepEqual(
+      r.conflicts.map(({key}) => key),
+      [key]
+    );
+    t.equal(await plain.getByKey(key), undefined);
+  }
+});
+
+test('e2e: versionField: edits an item written before it was declared', async t => {
+  if (skipIfNoDocker(t)) return;
+  const plain = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name']});
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, ...VERSIONED});
+  const key = {name: 'unversioned'};
+  await plain.put({...key, mass: 1}, {force: true});
+  t.equal(await errorOf(adapter.edit(key, item => ({...item, mass: 2}))), null);
+  t.deepEqual(await adapter.getByKey(key), {...key, mass: 2, _v: 1}, 'and gives it a version');
+  await adapter.delete(key);
+});
+
+test('e2e: versionField: an edit with readFields checks the version', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, ...VERSIONED});
+  const key = {name: 'projected'};
+  await adapter.post({...key, mass: 1, crew: 'x'});
+  for (const [readFields, mass] of [
+    [['mass'], 2],
+    [['mass', '_v'], 3]
+  ]) {
+    t.equal(await errorOf(adapter.edit(key, item => ({...item, mass}), {readFields})), null, readFields.join());
+    t.deepEqual(await adapter.getByKey(key), {...key, mass, crew: 'x', _v: mass});
+  }
+  await adapter.delete(key);
+});

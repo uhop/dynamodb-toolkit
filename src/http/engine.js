@@ -265,7 +265,7 @@ export const createEngine = (adapter, options = {}) => {
   // --- item-level handlers ---
 
   // The write options that hold a write to its If-Match, or null without one.
-  // `exists` is explicit: the adapter's own version condition lets an absent item pass.
+  // `exists` is explicit: the version condition of a `put` lets an absent item pass.
   const ifMatchOf = ctx => {
     const header = versionField && ctx.header('if-match');
     if (!header) return null;

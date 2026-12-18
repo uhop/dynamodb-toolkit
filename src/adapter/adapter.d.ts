@@ -207,7 +207,11 @@ export interface AdapterOptions<TItem extends Record<string, unknown>, _TKey = P
    * - `delete(key, {expectedVersion})` conditions when supplied; no
    *   increment (item is gone).
    * - `edit(key, mapFn)` / `editListByParams` auto-use the observed
-   *   version from the read, condition on it, and increment.
+   *   version from the read, condition on it, and increment. An item
+   *   written before the field was declared has to have no version still.
+   *
+   * A `patch` at a version, an `edit`, and a `delete` at a version fail on an
+   * item that is gone. Only `put` can create it again.
    *
    * Must start with `technicalPrefix` (required to declare together).
    * Preserved across `revive` so callers round-trip the version through
@@ -365,8 +369,8 @@ export interface PatchOptions {
   returnFailedItem?: boolean;
   /**
    * Expected value of `versionField` for optimistic concurrency. When
-   * supplied, the patch conditions on
-   * `attribute_not_exists(<pk>) OR <versionField> = :expectedVersion`.
+   * supplied, the patch conditions on `<versionField> = :expectedVersion`, so
+   * a deleted item fails it too.
    * When omitted, no OC check is added (but the version still
    * increments if `versionField` is declared). Only meaningful when
    * `versionField` is set on the adapter.
@@ -380,7 +384,8 @@ export interface EditOptions {
    * Projection for the initial GetItem read. When the caller knows only a
    * subset of fields matter for the diff, limiting the projection saves
    * RCU. The toolkit always re-adds any fields `prepare` touches
-   * (structural key, searchable mirrors), so declaring those is optional.
+   * (structural key, searchable mirrors) and reads `versionField`, so
+   * declaring those is optional.
    */
   readFields?: string[];
   /** Extra condition clauses on the UpdateCommand. */
