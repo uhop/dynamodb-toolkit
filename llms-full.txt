@@ -145,7 +145,6 @@ interface ListOptions {
   fields?: string | string[] | null;
   keysOnly?: boolean;          // shortcut for projecting adapter.keysOnlyFields
   search?: string;             // free-form substring; requires searchable declared
-  prefix?: string;             // searchable-prefix override (default adapter.searchablePrefix)
   caseSensitive?: boolean;     // for search
   filter?: FilterClause[];     // structured filter grammar (see §6.1, §6.5)
   needTotal?: boolean;         // default true; false skips COUNT pass

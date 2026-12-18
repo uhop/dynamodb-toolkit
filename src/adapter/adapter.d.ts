@@ -563,8 +563,6 @@ export interface ListOptions {
     | {field: string; op: 'in' | 'btw'; value: string[]}
     | {field: string; op: 'ex' | 'nx'}
   >;
-  /** Mirror-column prefix override for `search`. Default `'-search-'`. */
-  prefix?: string;
   /** When `true`, the search query is not lowercased. */
   caseSensitive?: boolean;
   /** When `false`, skip the `Select: 'COUNT'` pass and omit `total`. Default `true`. */
