@@ -29,7 +29,13 @@ import {expandFields} from '../rest-core/builders/expand-fields.js';
 import {matchRoute} from '../handler/match-route.js';
 
 const json = (status, body) => ({type: 'json', status, body});
-const empty = (status = 204) => ({type: 'empty', status});
+const empty = (status = 204, headers = undefined) => ({type: 'empty', status, headers});
+
+const allowOf = handlers =>
+  Object.keys(handlers)
+    .flatMap(method => (method === 'GET' ? ['GET', 'HEAD'] : method))
+    .concat('OPTIONS')
+    .join(', ');
 
 // JSONL rendering: one item per line, no envelope. Page metadata that has no
 // line to live on rides response headers (x-cursor).
@@ -57,6 +63,12 @@ export const createEngine = (adapter, options = {}) => {
     body: policy.errorBody(err),
     error: err
   });
+
+  // A policy can map a miss to a status that takes no body, such as 204.
+  const miss = () => {
+    const status = policy.statusCodes.miss;
+    return status < 400 ? empty(status) : error(Object.assign(new Error('Item not found'), {status, code: 'NotFound'}));
+  };
 
   const listOptionsOf = query => {
     const opts = buildListOptions(query, policy);
@@ -223,7 +235,7 @@ export const createEngine = (adapter, options = {}) => {
     const fields = parseFields(ctx.query.fields);
     const consistent = parseFlag(ctx.query.consistent);
     const item = await adapter.getByKey(key, fields, {consistent});
-    if (item === undefined) return empty(policy.statusCodes.miss);
+    if (item === undefined) return miss();
     return json(200, item);
   };
 
@@ -252,7 +264,7 @@ export const createEngine = (adapter, options = {}) => {
     const overlay = overlayOf(body);
     const force = parseFlag(ctx.query.force);
     const result = await adapter.clone(key, item => ({...item, ...overlay}), {force});
-    if (result === undefined) return empty(policy.statusCodes.miss);
+    if (result === undefined) return miss();
     return empty();
   };
 
@@ -261,11 +273,14 @@ export const createEngine = (adapter, options = {}) => {
     const overlay = overlayOf(body);
     const force = parseFlag(ctx.query.force);
     const result = await adapter.move(key, item => ({...item, ...overlay}), {force});
-    if (result === undefined) return empty(policy.statusCodes.miss);
+    if (result === undefined) return miss();
     return empty();
   };
 
-  const methodNotAllowed = () => error(Object.assign(new Error('Method not allowed for this route'), {status: 405, code: 'MethodNotAllowed'}));
+  const methodNotAllowed = (handlers = undefined) => ({
+    ...error(Object.assign(new Error('Method not allowed for this route'), {status: 405, code: 'MethodNotAllowed'})),
+    headers: {allow: handlers ? allowOf(handlers) : ''}
+  });
 
   const byKeys = {__proto__: null, GET: handleGetByNames, DELETE: handleDeleteByNames};
   const cloneByKeys = {__proto__: null, PUT: handleCloneByNames};
@@ -304,10 +319,12 @@ export const createEngine = (adapter, options = {}) => {
     if (route.kind === 'unknown') return null;
 
     const handlers = 'name' in route ? routes[route.kind][route.name] : routes[route.kind];
+    const handler = handlers?.[route.method];
+    if (!handler) {
+      return handlers && route.method === 'OPTIONS' ? empty(204, {allow: allowOf(handlers)}) : methodNotAllowed(handlers);
+    }
     try {
-      const key = 'key' in route ? keyFromPath(route.key, adapter) : undefined;
-      const handler = handlers?.[route.method];
-      return handler ? await handler(ctx, key) : methodNotAllowed();
+      return await handler(ctx, 'key' in route ? keyFromPath(route.key, adapter) : undefined);
     } catch (err) {
       return error(err);
     }

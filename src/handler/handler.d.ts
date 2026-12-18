@@ -78,6 +78,11 @@ export interface HandlerOptions {
  * - `GET/PUT/PATCH/DELETE /:key` — getByKey / put / patch / delete
  * - `PUT /:key/-clone`, `PUT /:key/-move` — single-item clone / move
  *
+ * An item route answers `404` with `code: 'NotFound'` when no item has the key.
+ * `OPTIONS` on a route answers `204` with the route's methods in `Allow`, and an
+ * unsupported method answers `405` with the same header. An unknown path is a
+ * `405` that allows nothing.
+ *
  * @param adapter Target Adapter.
  * @param options Policy, sortable indices, key/example extractors.
  * @returns A `(req, res) => Promise<void>` ready to plug into `http.createServer`

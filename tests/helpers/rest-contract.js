@@ -21,6 +21,7 @@ export const wrapWebResponse = res => {
   const text = () => (textPromise ??= res.text());
   return {
     status: res.status,
+    header: name => res.headers.get(name),
     text,
     json: async () => {
       const body = await text();

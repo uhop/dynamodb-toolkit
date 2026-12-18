@@ -155,7 +155,11 @@ export interface LambdaAdapterOptions<TItem extends Record<string, unknown> = Re
  *
  * Dispatch behavior:
  * - Unknown route or off-mount request → empty `404`.
- * - Known shape, unsupported method → `405 Method Not Allowed` with a JSON body.
+ * - Known shape, unsupported method → `405 Method Not Allowed` with a JSON body,
+ *   and the route's methods in `Allow`.
+ * - `OPTIONS` on a known shape → `204` with the same `Allow`. CORS headers are
+ *   the app's to add.
+ * - No item under the key → `404` with `code: 'NotFound'`.
  * - `HEAD /:key` auto-promotes to `GET /:key` via the parent toolkit's
  *   `matchRoute`; body is serialized normally (Lambda's trigger strips it for HEAD).
  * - Write routes (POST /, PUT /:key, PATCH /:key) require a JSON object body;

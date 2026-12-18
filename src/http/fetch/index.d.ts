@@ -135,7 +135,11 @@ export interface FetchAdapterOptions<TItem extends Record<string, unknown> = Rec
  * Dispatch behavior:
  * - Unknown route or off-mount request → fall through {@link FetchAdapterOptions.onMiss}
  *   (when provided), else empty `404 Response`.
- * - Known shape, unsupported method → `405 Method Not Allowed` with a JSON body.
+ * - Known shape, unsupported method → `405 Method Not Allowed` with a JSON body,
+ *   and the route's methods in `Allow`.
+ * - `OPTIONS` on a known shape → `204` with the same `Allow`. CORS headers are
+ *   the app's to add.
+ * - No item under the key → `404` with `code: 'NotFound'`.
  * - Thrown errors map through `policy.errorBody` + `mapErrorStatus` into a
  *   JSON body plus the matching status code.
  *

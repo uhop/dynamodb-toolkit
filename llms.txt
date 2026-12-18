@@ -232,6 +232,8 @@ createServer(handler).listen(3000);
 | `PUT` | `/-clone-by-keys?keys=…` / `/-move-by-keys?keys=…` | `cloneByKeys` / `moveByKeys` |
 | `PUT` | `/:key/-clone` / `/:key/-move` | single-item `clone` / `move` |
 
+A miss on an item route is a 404 with `{code: 'NotFound', message}`; a `policy.statusCodes.miss` under 400 answers with no body. `OPTIONS` on a route is a 204 with the route's methods in `Allow`, and an unsupported method is a 405 with the same header. CORS headers are the app's to add.
+
 `HEAD /:key` auto-promotes to `GET /:key` (body stripped). Method prefix `-` is configurable via `policy.methodPrefix`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`.
 
 Mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.

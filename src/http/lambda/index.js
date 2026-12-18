@@ -124,11 +124,11 @@ export const createLambdaAdapter = (adapter, options = {}) => {
   const mountPath = options.mountPath || '';
 
   const send = result => {
-    if (result.type === 'empty') return {status: result.status, body: ''};
+    if (result.type === 'empty') return {status: result.status, body: '', headers: result.headers};
     if (result.type === 'text') {
       return {status: result.status, body: result.body, headers: {'content-type': result.contentType, ...result.headers}};
     }
-    return {status: result.status, body: JSON.stringify(result.body), headers: JSON_HEADERS};
+    return {status: result.status, body: JSON.stringify(result.body), headers: {...JSON_HEADERS, ...result.headers}};
   };
 
   return async (event, context) => {

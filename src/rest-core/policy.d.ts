@@ -3,7 +3,10 @@ import type {ErrorBody, BuildErrorBodyOptions} from './builders/build-error-body
 
 /** HTTP status codes emitted by the handler. Override per policy. */
 export interface RestStatusCodes {
-  /** Single-item miss. Default `404`. */
+  /**
+   * Single-item miss. Default `404`, with the error body of `code: 'NotFound'`.
+   * A status under 400 is answered with no body.
+   */
   miss: number;
   /** Input validation failure (e.g. `ValidationException`). Default `422`. */
   validation: number;

@@ -44,8 +44,8 @@ export interface Engine {
   dispatch(ctx: EngineContext): Promise<EngineResult | null>;
   /** The result for a thrown value, with the policy's status and body. */
   error(err: unknown): EngineResult;
-  /** The 405 result. */
-  methodNotAllowed(): EngineResult;
+  /** The 405 result. `Allow` names the methods of `handlers`, and is empty without them. */
+  methodNotAllowed(handlers?: Record<string, unknown>): EngineResult;
   /** The policy merged with the defaults. */
   policy: RestPolicy;
 }

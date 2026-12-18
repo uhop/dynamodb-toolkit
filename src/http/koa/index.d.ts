@@ -91,7 +91,11 @@ export interface KoaAdapterOptions<TItem extends Record<string, unknown> = Recor
  *
  * Dispatch behavior:
  * - Unrecognized route shape → `await next()` — other middleware can respond.
- * - Known shape, unsupported method → `405 Method Not Allowed`.
+ * - Known shape, unsupported method → `405 Method Not Allowed` with a JSON body,
+ *   and the route's methods in `Allow`.
+ * - `OPTIONS` on a known shape → `204` with the same `Allow`. CORS headers are
+ *   the app's to add.
+ * - No item under the key → `404` with `code: 'NotFound'`.
  * - `HEAD /:key` auto-promotes to `GET /:key` via the parent toolkit's
  *   `matchRoute`; body is sent as normal (Koa strips it for HEAD).
  * - Thrown errors map through `policy.errorBody` + `mapErrorStatus` into a

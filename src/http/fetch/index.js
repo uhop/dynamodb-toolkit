@@ -46,14 +46,14 @@ export const createFetchAdapter = (adapter, options = {}) => {
   const onMiss = options.onMiss;
 
   const send = result => {
-    if (result.type === 'empty') return new Response(null, {status: result.status});
+    if (result.type === 'empty') return new Response(null, {status: result.status, headers: result.headers});
     if (result.type === 'text') {
       return new Response(result.body, {
         status: result.status,
         headers: {'content-type': result.contentType, ...result.headers}
       });
     }
-    return new Response(JSON.stringify(result.body), {status: result.status, headers: JSON_HEADERS});
+    return new Response(JSON.stringify(result.body), {status: result.status, headers: {...JSON_HEADERS, ...result.headers}});
   };
 
   const handleMiss = async request => {

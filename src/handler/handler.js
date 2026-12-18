@@ -13,6 +13,7 @@ const JSON_TYPE = 'application/json; charset=utf-8';
 
 const send = (req, res, result) => {
   res.statusCode = result.status;
+  if (result.headers) for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);
   if (result.type === 'empty') {
     res.end();
     return;
@@ -20,7 +21,6 @@ const send = (req, res, result) => {
 
   const isText = result.type === 'text';
   res.setHeader('Content-Type', isText ? result.contentType : JSON_TYPE);
-  if (result.headers) for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);
 
   const body = isText ? result.body : result.body == null ? '' : JSON.stringify(result.body);
   if (req.method === 'HEAD') {
