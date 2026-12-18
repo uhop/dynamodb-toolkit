@@ -44,6 +44,28 @@ const ndjson = result => {
 
 const overlayOf = body => (body && typeof body === 'object' && !Array.isArray(body) ? body : {});
 
+// Build a sortable-indices map from the adapter's declared `indices`.
+// Walks every declared index that has an `sk` and maps its `sk.name` →
+// index name. When two indices would map the same field, LSI wins over
+// GSI (LSIs are cheaper + support strong consistency). The returned map
+// is a convenience default; user-supplied `options.sortableIndices` wins
+// when provided (e.g., to restrict which fields are publicly sortable).
+const buildSortableFromIndices = indices => {
+  const out = {};
+  const lsiFields = new Set();
+  for (const [name, spec] of Object.entries(indices)) {
+    if (!spec.sk) continue;
+    const field = spec.sk.name;
+    if (spec.type === 'lsi') {
+      out[field] = name;
+      lsiFields.add(field);
+    } else if (!lsiFields.has(field) && !out[field]) {
+      out[field] = name;
+    }
+  }
+  return out;
+};
+
 // ctx contract (built per request by the port):
 //   method, path        — effective HTTP method + adapter-relative pathname
 //   query               — flat Record<string, string>
@@ -53,7 +75,7 @@ const overlayOf = body => (body && typeof body === 'object' && !Array.isArray(bo
 //                         ({framework, req | ctx | request | event + context})
 export const createEngine = (adapter, options = {}) => {
   const policy = mergePolicy(options.policy);
-  const sortableIndices = options.sortableIndices || {};
+  const sortableIndices = options.sortableIndices || buildSortableFromIndices(adapter.indices || {});
   const keyFromPath = options.keyFromPath || ((rawKey, adp) => ({[adp.keyFields[0].name]: rawKey}));
   const exampleFromContext = options.exampleFromContext || (() => ({}));
 

@@ -51,33 +51,10 @@ const urlBuilderFor =
     return u.pathname + u.search;
   };
 
-// Build a sortable-indices map from the adapter's declared `indices`.
-// Walks every declared index that has an `sk` and maps its `sk.name` →
-// index name. When two indices would map the same field, LSI wins over
-// GSI (LSIs are cheaper + support strong consistency). The returned map
-// is a convenience default; user-supplied `options.sortableIndices` wins
-// when provided (e.g., to restrict which fields are publicly sortable).
-const buildSortableFromIndices = indices => {
-  const out = {};
-  const lsiFields = new Set();
-  for (const [name, spec] of Object.entries(indices)) {
-    if (!spec.sk) continue;
-    const field = spec.sk.name;
-    if (spec.type === 'lsi') {
-      out[field] = name;
-      lsiFields.add(field);
-    } else if (!lsiFields.has(field) && !out[field]) {
-      out[field] = name;
-    }
-  }
-  return out;
-};
-
 export const createHandler = (adapter, options = {}) => {
   const {exampleFromContext} = options;
   const engine = createEngine(adapter, {
     ...options,
-    sortableIndices: options.sortableIndices || buildSortableFromIndices(adapter.indices || {}),
     exampleFromContext: exampleFromContext && (({query, body}) => exampleFromContext(query, body))
   });
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;

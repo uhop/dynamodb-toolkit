@@ -29,8 +29,11 @@ export interface ExpressAdapterOptions<TItem extends Record<string, unknown> = R
   /** Partial overrides for the REST policy (merged with the default). */
   policy?: RestPolicyOverrides;
   /**
-   * Map from sort-field name to the GSI index that provides that ordering.
+   * Map from sort-field name to the index that provides that ordering.
    * `?sort=name` becomes `{index: sortableIndices.name, descending: false}`.
+   * Default: the sort key of every index declared in `indices`, an LSI before
+   * a GSI. Set it to choose the fields that a client can sort by; `{}` allows
+   * none.
    */
   sortableIndices?: Record<string, string>;
   /**
