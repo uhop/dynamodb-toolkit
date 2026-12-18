@@ -122,10 +122,10 @@ for (const [port, withPort] of Object.entries(PORTS)) {
         return {};
       });
       const indices = {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}, projection: 'keys-only', indirect: true}};
-      const adapter = new Adapter({client, table: TABLE, keyFields: ['name'], indices});
-      await withPort(adapter, {sortableIndices: {mass: 'by-mass'}}, async call => {
+      const adapter = new Adapter({client, table: TABLE, keyFields: ['name'], filterable: {kind: ['eq']}, indices});
+      await withPort(adapter, {}, async call => {
         const {path, init} = ROUTES[route];
-        const res = await call(path + '?sort=mass', init);
+        const res = await call(path + '?sort=mass&eq-kind=planet', init);
         t.equal(res.status, 200);
         t.deepEqual(
           puts,

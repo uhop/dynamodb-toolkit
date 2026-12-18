@@ -12,6 +12,7 @@ import {
   parseNames,
   parseFields,
   parseFlag,
+  parseSort,
   parseCursor,
   buildEnvelope,
   buildMassResult,
@@ -44,28 +45,6 @@ const ndjson = result => {
 
 const overlayOf = body => (body && typeof body === 'object' && !Array.isArray(body) ? body : {});
 
-// Build a sortable-indices map from the adapter's declared `indices`.
-// Walks every declared index that has an `sk` and maps its `sk.name` →
-// index name. When two indices would map the same field, LSI wins over
-// GSI (LSIs are cheaper + support strong consistency). The returned map
-// is a convenience default; user-supplied `options.sortableIndices` wins
-// when provided (e.g., to restrict which fields are publicly sortable).
-const buildSortableFromIndices = indices => {
-  const out = {};
-  const lsiFields = new Set();
-  for (const [name, spec] of Object.entries(indices)) {
-    if (!spec.sk) continue;
-    const field = spec.sk.name;
-    if (spec.type === 'lsi') {
-      out[field] = name;
-      lsiFields.add(field);
-    } else if (!lsiFields.has(field) && !out[field]) {
-      out[field] = name;
-    }
-  }
-  return out;
-};
-
 // ctx contract (built per request by the port):
 //   method, path        — effective HTTP method + adapter-relative pathname
 //   query               — flat Record<string, string>
@@ -75,7 +54,6 @@ const buildSortableFromIndices = indices => {
 //                         ({framework, req | ctx | request | event + context})
 export const createEngine = (adapter, options = {}) => {
   const policy = mergePolicy(options.policy);
-  const sortableIndices = options.sortableIndices || buildSortableFromIndices(adapter.indices || {});
   const keyFromPath = options.keyFromPath || ((rawKey, adp) => ({[adp.keyFields[0].name]: rawKey}));
   const exampleFromContext = options.exampleFromContext || (() => ({}));
 
@@ -89,8 +67,13 @@ export const createEngine = (adapter, options = {}) => {
   const listOptionsOf = query => {
     const opts = buildListOptions(query, policy);
     if (opts.fields) opts.fields = expandFields(opts.fields, adapter.keyFields);
-    return opts;
+    const sort = parseSort(query.sort);
+    return sort ? {...opts, sort: sort.field} : opts;
   };
+
+  // With no `sortableIndices`, the adapter picks the index from `opts.sort`.
+  const sortOf = query =>
+    options.sortableIndices ? resolveSort(query, options.sortableIndices) : {index: undefined, descending: parseSort(query.sort)?.direction === 'desc'};
 
   const makeExample = (ctx, body) => exampleFromContext({query: ctx.query, body, adapter, ...ctx.extra});
 
@@ -99,7 +82,7 @@ export const createEngine = (adapter, options = {}) => {
   const handleGetAll = async ctx => {
     /** @type {import('../index.js').ListOptions} */
     const opts = listOptionsOf(ctx.query);
-    const {index, descending} = resolveSort(ctx.query, sortableIndices);
+    const {index, descending} = sortOf(ctx.query);
     if (descending) opts.descending = true;
     const example = makeExample(ctx, null);
 
@@ -143,7 +126,7 @@ export const createEngine = (adapter, options = {}) => {
 
   const handleDeleteAll = async ctx => {
     const opts = listOptionsOf(ctx.query);
-    const {index} = resolveSort(ctx.query, sortableIndices);
+    const {index} = sortOf(ctx.query);
     const example = makeExample(ctx, null);
     // Delete-all footgun guard: an unscoped DELETE / must be explicit.
     if (policy.confirmMassDelete && !opts.filter && !opts.search && !(example && Object.keys(example).length) && !parseFlag(ctx.query.confirm)) {
@@ -220,7 +203,7 @@ export const createEngine = (adapter, options = {}) => {
     const body = await ctx.getBody();
     const overlay = overlayOf(body);
     const opts = listOptionsOf(ctx.query);
-    const {index} = resolveSort(ctx.query, sortableIndices);
+    const {index} = sortOf(ctx.query);
     const example = makeExample(ctx, body);
     const massOpts = buildMassOptions(ctx.query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
@@ -232,7 +215,7 @@ export const createEngine = (adapter, options = {}) => {
     const body = await ctx.getBody();
     const overlay = overlayOf(body);
     const opts = listOptionsOf(ctx.query);
-    const {index} = resolveSort(ctx.query, sortableIndices);
+    const {index} = sortOf(ctx.query);
     const example = makeExample(ctx, body);
     const massOpts = buildMassOptions(ctx.query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);

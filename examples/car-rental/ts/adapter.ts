@@ -98,10 +98,12 @@ export const createAdapter = (client: DynamoDBDocumentClient): Adapter<AnyRecord
       'by-price': {
         type: 'lsi',
         sk: {name: 'dailyPriceCents', type: 'number'},
-        projection: 'keys-only'
+        projection: 'keys-only',
+        indirect: true
       }
     },
     filterable: {
+      state: ['eq'],
       kind: ['eq', 'in'],
       status: ['eq', 'ne', 'in'],
       dailyPriceCents: ['lt', 'le', 'gt', 'ge', 'btw'],

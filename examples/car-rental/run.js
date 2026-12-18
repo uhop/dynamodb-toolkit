@@ -141,8 +141,8 @@ const walkthrough = async client => {
 
   // ─── §LSI — auto-selected by sort field ────────────────────────
   header('§LSI — `by-price` auto-promotes when sort matches its sk');
-  const byPrice = await adapter.getList({sort: 'dailyPriceCents', limit: 10}, {state: 'TX'});
-  info(`TX vehicles sorted by price (ascending): ${byPrice.data.length} (LSI keys-only → second-hop read)`);
+  const byPrice = await adapter.getList({sort: 'dailyPriceCents', limit: 10, filter: [{field: 'state', op: 'eq', value: 'TX'}]});
+  info(`TX vehicles by price, in cents: ${byPrice.data.map(v => v.dailyPriceCents).join(', ')} (LSI keys-only → second-hop read)`);
 
   // ─── §GSI — explicit index name, cross-partition ───────────────
   header('§GSI — `by-status-createdAt` cross-partition Query for rented fleet');

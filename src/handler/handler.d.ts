@@ -13,9 +13,10 @@ export interface HandlerOptions {
   /**
    * Map from sort-field name to the index that provides that ordering.
    * `?sort=name` becomes `{index: sortableIndices.name, descending: false}`.
-   * Default: the sort key of every index declared in `indices`, an LSI before
-   * a GSI. Set it to choose the fields that a client can sort by; `{}` allows
-   * none.
+   * Default: the sort key of every index declared in `indices`. When several
+   * sort by the field, the request takes the one whose partition key an `eq`
+   * filter fixes. Set the map to choose the fields that a client can sort by;
+   * `{}` allows none.
    */
   sortableIndices?: Record<string, string>;
   /**

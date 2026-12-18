@@ -56,12 +56,13 @@ export const createAdapter = client =>
       },
       // LSI: "vehicles by daily price within a state". Shares the base
       // partition (state); sk auto-promoted when the caller passes
-      // `{sort: 'dailyPriceCents'}`. The sk is numeric, so full
-      // descriptor form is needed for the type.
+      // `{sort: 'dailyPriceCents'}` with an `eq` filter on the state.
+      // The sk is numeric, so full descriptor form is needed for the type.
       'by-price': {
         type: 'lsi',
         sk: {name: 'dailyPriceCents', type: 'number'},
-        projection: 'keys-only'
+        projection: 'keys-only',
+        indirect: true
       }
     },
 
@@ -72,6 +73,7 @@ export const createAdapter = client =>
     // shape (E6): the field isn't a keyField, so the type hint is how
     // the toolkit knows to coerce `'2024'` → `2024` on the wire.
     filterable: {
+      state: ['eq'],
       kind: ['eq', 'in'],
       status: ['eq', 'ne', 'in'],
       dailyPriceCents: ['lt', 'le', 'gt', 'ge', 'btw'],

@@ -3493,6 +3493,25 @@ test('adapter.findIndexForSort: prefers LSI over GSI when both match', t => {
   t.equal(adapter.findIndexForSort('altField'), 'by-foo-lsi');
 });
 
+test('adapter.findIndexForSort: prefers an index whose partition key an eq filter fixes', t => {
+  const adapter = new Adapter({
+    client: makeMockClient(async () => ({})),
+    table: 'T',
+    keyFields: ['name'],
+    indices: {
+      'by-foo': {type: 'gsi', pk: 'foo', sk: 'altField'},
+      'by-bar': {type: 'gsi', pk: 'bar', sk: 'altField'},
+      lsi: {type: 'lsi', sk: 'altField'}
+    }
+  });
+  const eq = field => ({field, op: 'eq', value: 'x'});
+  t.equal(adapter.findIndexForSort('altField', [eq('bar')]), 'by-bar');
+  t.equal(adapter.findIndexForSort('altField', [eq('foo'), eq('bar')]), 'by-foo');
+  t.equal(adapter.findIndexForSort('altField', [eq('bar'), eq('name')]), 'lsi');
+  t.equal(adapter.findIndexForSort('altField', [{field: 'bar', op: 'ne', value: 'x'}]), 'lsi', 'only an eq fixes a partition');
+  t.equal(adapter.findIndexForSort('altField', [eq('other')]), 'lsi');
+});
+
 test('adapter.findIndexForSort: throws NoIndexForSortField on miss', t => {
   const {adapter} = makeAdapter(async () => ({}));
   let threw;
@@ -3519,12 +3538,13 @@ test('getList: options.sort → resolves to index automatically', async t => {
     client,
     table: 'T',
     keyFields: ['name'],
+    filterable: {status: ['eq']},
     indices: {
       'by-status': {type: 'gsi', pk: 'status', sk: 'createdAt'}
     }
   });
-  await adapter.getList({sort: 'createdAt'});
-  const queryCmd = sent.find(c => (c.constructor.name === 'QueryCommand' || c.constructor.name === 'ScanCommand') && c.input?.Select !== 'COUNT');
+  await adapter.getList({sort: 'createdAt', filter: [{field: 'status', op: 'eq', value: 'live'}]});
+  const queryCmd = sent.find(c => c.constructor.name === 'QueryCommand' && c.input?.Select !== 'COUNT');
   t.equal(queryCmd?.input?.IndexName, 'by-status');
 });
 
@@ -4463,4 +4483,36 @@ test('patch: a Raw patch leaves the mirror to the caller', async t => {
   const {adapter, sent} = makeManagedAdapter();
   await adapter.patch({name: 'earth'}, raw({mass: 5}), {delete: ['climate']});
   t.deepEqual(removedBy(sent[0]), ['climate']);
+});
+
+// --- options.sort needs a partition key ---
+
+test('getList / getPage: options.sort without a partition key is refused, and an index alone is scanned', async t => {
+  const sent = [];
+  const {adapter} = makeAdapter(
+    async cmd => {
+      sent.push(cmd.input);
+      return {Items: [], Count: 0};
+    },
+    {filterable: {kind: ['eq']}, indices: {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}}}}
+  );
+  for (const run of [options => adapter.getList(options), options => adapter.getPage(options)]) {
+    let err;
+    try {
+      await run({sort: 'mass'});
+    } catch (e) {
+      err = e;
+    }
+    t.equal(err?.code, 'SortWithoutPartitionKey');
+    t.matchString(err.message, /'kind'/);
+    t.equal(sent.length, 0);
+
+    await run({sort: 'mass', filter: [{field: 'kind', op: 'eq', value: 'planet'}]});
+    t.ok(sent[0].KeyConditionExpression);
+    sent.length = 0;
+
+    await run({useIndex: 'by-mass'});
+    t.equal(sent[0].IndexName, 'by-mass');
+    sent.length = 0;
+  }
 });

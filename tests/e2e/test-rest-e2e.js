@@ -159,6 +159,23 @@ test('REST: GET / with range filters on the sort key', t =>
     t.equal((await json(refused)).code, 'BadFilterCombination');
   }));
 
+test('REST: GET /?sort= is refused when nothing fixes the partition key', t =>
+  run(t, async base => {
+    const adapter = new Adapter({
+      client: ctx.docClient,
+      table: ctx.tableName,
+      keyFields: ['name'],
+      indices: {'-t-name-index': {type: 'gsi', pk: '-t', sk: 'name'}}
+    });
+    await withServer(createHandler(adapter), async plain => {
+      const refused = await fetch(`${plain}/?sort=-name`);
+      t.equal(refused.status, 422);
+      t.equal((await json(refused)).code, 'SortWithoutPartitionKey');
+    });
+    const names = (await json(await fetch(`${base}/?sort=-name&limit=100`))).data.map(({name}) => name);
+    t.deepEqual(names, [...names].sort().reverse());
+  }));
+
 test('REST: GET / paging links present', t =>
   run(t, async base => {
     const res = await fetch(`${base}/?sort=name&fields=name&limit=10&offset=10`);

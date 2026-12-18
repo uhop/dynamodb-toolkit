@@ -11,7 +11,7 @@ Runnable walkthrough exercising the full 3.7.0 toolkit surface against a realist
 - **Multi-type same tier**: vehicles are `kind: 'car'` or `kind: 'boat'`. The same `kind` field is auto-populated on state / facility records too (`typeField: 'kind'`), so `adapter.typeOf(item)` returns `'state'` / `'facility'` / `'car'` / `'boat'` uniformly.
 - **Two index patterns**:
   - GSI `by-status-createdAt` — sparse on the `status` attribute: only vehicles (which carry `status`) appear in the index; "show me every rented vehicle across the fleet" is a cross-partition Query.
-  - LSI `by-price` — within a state, sort vehicles by daily price. Auto-selected via `adapter.getList({sort: 'dailyPriceCents'})`.
+  - LSI `by-price` — within a state, sort vehicles by daily price. Auto-selected by `sort: 'dailyPriceCents'`, with an `eq` filter on `state`.
 
 ## What it exercises
 

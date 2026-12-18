@@ -524,10 +524,14 @@ export interface ListOptions {
   descending?: boolean;
   /**
    * Sort field. When set, the Adapter resolves it via
-   * {@link Adapter.findIndexForSort} and picks a matching index (LSI over
-   * GSI). Throws `NoIndexForSortField` when nothing matches. Ignored when
-   * an explicit `index` argument is passed to `getList`, or when `useIndex`
-   * is set.
+   * {@link Adapter.findIndexForSort} and picks a matching index: one whose
+   * partition key an `eq` filter fixes, or else an LSI over a GSI. Throws `NoIndexForSortField` when nothing matches. An explicit
+   * `index` argument of `getList` replaces the inferred index.
+   *
+   * DynamoDB orders the rows of one partition, so the request must fix the
+   * partition key, with an `eq` filter or in `prepareListInput`. Otherwise it
+   * throws an `Error` with `code: 'SortWithoutPartitionKey'`. To scan an index
+   * with no order, set `useIndex`, which makes `sort` ignored.
    */
   sort?: string;
   /** Explicit index override — bypasses `sort` inference. */
@@ -683,15 +687,17 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
 
   /**
    * Find the declared secondary index whose sort key (`sk.name`) matches
-   * the requested sort field. Prefers LSI over GSI when both match.
+   * the requested sort field. Among several, prefers one whose partition key an
+   * `eq` clause of `filter` fixes, and then an LSI over a GSI.
    * Throws `NoIndexForSortField` when no declared index matches — the
    * toolkit does not in-memory-sort.
    *
    * @param field Sort field name.
+   * @param filter The filter clauses of the request.
    * @returns The name of the matching index.
    * @throws NoIndexForSortField when nothing matches.
    */
-  findIndexForSort(field: string): string;
+  findIndexForSort(field: string, filter?: ListOptions['filter']): string;
 
   /**
    * Coerce a filter value to the field's declared type: `filterable`'s

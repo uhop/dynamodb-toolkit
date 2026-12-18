@@ -121,7 +121,7 @@ const walkthrough = async (client: DDoc): Promise<void> => {
 
   // ─── §LSI auto-promote ─────────────────────────────────────────
   header('§LSI — by-price auto-selected by sort field');
-  const byPrice = await adapter.getList({sort: 'dailyPriceCents', limit: 5}, {state: 'TX'});
+  const byPrice = await adapter.getList({sort: 'dailyPriceCents', limit: 5, filter: [{field: 'state', op: 'eq', value: 'TX'}]});
   info(`Cheapest TX vehicles: ${byPrice.data.length} rows (LSI keys-only + hydrate)`);
 
   // ─── §Concurrency ──────────────────────────────────────────────

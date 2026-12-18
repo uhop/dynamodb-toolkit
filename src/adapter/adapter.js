@@ -1003,6 +1003,16 @@ export class Adapter {
     return value;
   }
 
+  // The key attributes of the index or the table that `params` reads. An index
+  // that isn't declared has none known.
+  _targetKey(params) {
+    const name = params?.IndexName;
+    if (!name) return {pkName: this.keyFields[0].name, skName: this.structuralKey?.name};
+    const index = this.indices[name];
+    if (!index) return {};
+    return {pkName: index.pk ? index.pk.name : this.keyFields[0].name, skName: index.sk?.name}; // LSI inherits base pk
+  }
+
   // The clause on a key attribute as a list of one or none. More than one, an
   // op that a key condition lacks, or an attribute already taken can't be sent.
   _keyClause(clauses, ops, taken) {
@@ -1024,17 +1034,7 @@ export class Adapter {
       if (!allowed.includes(c.op)) throw new BadFilterOp(c.field, c.op);
     }
 
-    // Determine the target pk/sk for auto-promotion.
-    const idxName = params?.IndexName;
-    let pkName, skName;
-    if (idxName && this.indices[idxName]) {
-      const idx = this.indices[idxName];
-      pkName = idx.pk ? idx.pk.name : this.keyFields[0].name; // LSI inherits base pk
-      skName = idx.sk ? idx.sk.name : undefined;
-    } else if (!idxName) {
-      pkName = this.keyFields[0].name;
-      skName = this.structuralKey ? this.structuralKey.name : undefined;
-    }
+    const {pkName, skName} = this._targetKey(params);
 
     // A Query takes one condition for each key attribute, and no filter on one.
     // A Scan filters by any attribute.
@@ -1108,22 +1108,15 @@ export class Adapter {
     return params;
   }
 
-  findIndexForSort(field) {
-    let lsiMatch;
-    let gsiMatch;
-    for (const name of Object.keys(this.indices)) {
-      const spec = this.indices[name];
-      if (spec.sk && spec.sk.name === field) {
-        if (spec.type === 'lsi') {
-          lsiMatch = name;
-          break;
-        }
-        if (!gsiMatch) gsiMatch = name;
-      }
-    }
-    const resolved = lsiMatch ?? gsiMatch;
-    if (!resolved) throw new NoIndexForSortField(field);
-    return resolved;
+  // Among the indexes that sort by the field, an LSI before a GSI, the first whose
+  // partition key the filter fixes, or else the first.
+  findIndexForSort(field, filter) {
+    const names = Object.keys(this.indices).filter(name => this.indices[name].sk?.name === field);
+    if (!names.length) throw new NoIndexForSortField(field);
+    const isLsi = name => this.indices[name].type === 'lsi';
+    const ordered = [...names.filter(isLsi), ...names.filter(name => !isLsi(name))];
+    const fixed = new Set((filter || []).filter(({op}) => op === 'eq').map(clause => clause.field));
+    return ordered.find(name => fixed.has(this._targetKey({IndexName: name}).pkName)) ?? ordered[0];
   }
 
   // --- batch builders (return descriptors for use with applyBatch / applyTransaction) ---
@@ -1905,6 +1898,13 @@ export class Adapter {
     if (options?.filter && options.filter.length) params = this.applyFilter(params, options.filter);
     params = this._applySearch(params, options);
     params = this._applyAsOf(params, options?.asOf);
+    if (options?.sort && options.useIndex === undefined && !params.KeyConditionExpression) {
+      const {pkName = 'the partition key'} = this._targetKey(params);
+      throw validationError(
+        'SortWithoutPartitionKey',
+        `sort by '${options.sort}' needs one partition: fix '${pkName}' with an eq filter or in prepareListInput. A Scan has no order.`
+      );
+    }
     return this._hideDescriptor(params, options);
   }
 
@@ -2223,7 +2223,7 @@ export class Adapter {
       if (options?.useIndex !== undefined) {
         resolvedIndex = options.useIndex;
       } else if (options?.sort) {
-        resolvedIndex = this.findIndexForSort(options.sort);
+        resolvedIndex = this.findIndexForSort(options.sort, options.filter);
       }
     }
 
