@@ -1,10 +1,11 @@
-// Neutral-result REST engine shared by the framework adapters ("ports").
+// Neutral-result REST engine shared by the node:http handler and the framework
+// adapters ("ports").
 // Handlers return {type: 'json' | 'text' | 'empty' | 'error', status, body?,
 // contentType?, headers?, error?} and never touch a socket — each port
 // translates results to its framework's response surface and owns the
 // framework quirks (Express headersSent → next, Koa null-body coercion,
-// fetch onMiss, Lambda result envelopes). Internal module: not a public
-// subpath; the public API is each port's index.js/.d.ts.
+// fetch onMiss, Lambda result envelopes, node:http HEAD). Internal module: not
+// a public subpath; the public API is each port's index.js/.d.ts.
 
 import {
   parsePatch,
@@ -23,7 +24,7 @@ import {
 } from '../rest-core/index.js';
 import {buildMassOptions} from '../rest-core/builders/build-mass-options.js';
 import {expandFields} from '../rest-core/builders/expand-fields.js';
-import {matchRoute} from '../handler/index.js';
+import {matchRoute} from '../handler/match-route.js';
 
 const json = (status, body) => ({type: 'json', status, body});
 const empty = (status = 204) => ({type: 'empty', status});
@@ -265,9 +266,11 @@ export const createEngine = (adapter, options = {}) => {
     return empty();
   };
 
+  const methodNotAllowed = () => error(Object.assign(new Error('Method not allowed for this route'), {status: 405, code: 'MethodNotAllowed'}));
+
   // Returns null for an unrecognized route shape — the port decides what a
   // miss means (Express/Koa fall through to the middleware chain, fetch runs
-  // onMiss, Lambda answers 404).
+  // onMiss, Lambda answers 404, node:http answers 405).
   const dispatch = async ctx => {
     // matchRoute promotes HEAD → GET internally; route.method is effective.
     const route = matchRoute(ctx.method, ctx.path, policy.methodPrefix);
@@ -307,11 +310,11 @@ export const createEngine = (adapter, options = {}) => {
         }
       }
       // Route shape matched, but no handler for this method — explicit 405.
-      return error(Object.assign(new Error('Method not allowed for this route'), {status: 405, code: 'MethodNotAllowed'}));
+      return methodNotAllowed();
     } catch (err) {
       return error(err);
     }
   };
 
-  return {dispatch, error, policy};
+  return {dispatch, error, methodNotAllowed, policy};
 };
