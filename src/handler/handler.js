@@ -12,13 +12,13 @@ import {
   parsePaging,
   parseFlag,
   parseCursor,
-  parseMassOptions,
   buildEnvelope,
   buildMassResult,
   paginationLinks,
   mergePolicy,
   mapErrorStatus
 } from '../rest-core/index.js';
+import {buildMassOptions} from '../rest-core/builders/build-mass-options.js';
 
 import {matchRoute} from './match-route.js';
 import {readJsonBody} from './read-json-body.js';
@@ -241,10 +241,9 @@ export const createHandler = (adapter, options = {}) => {
         })
       );
     }
-    // For mass delete we need the params built like getList, but route through
-    // deleteListByParams by re-using the Adapter's internal list-params machinery.
+    const massOpts = buildMassOptions(query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
-    const r = await adapter.deleteListByParams(params, parseMassOptions(query));
+    const r = await adapter.deleteListByParams(params, massOpts);
     sendJson(req, res, 200, buildMassResult(r));
   };
 
@@ -312,8 +311,9 @@ export const createHandler = (adapter, options = {}) => {
     // Body-always-parsed invariant: pass the parsed body (not null) to
     // exampleFromContext so consumers can derive scope from both query + body.
     const example = exampleFromContext(query, body);
+    const massOpts = buildMassOptions(query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
-    const r = await adapter.cloneListByParams(params, item => ({...item, ...overlay}), parseMassOptions(query));
+    const r = await adapter.cloneListByParams(params, item => ({...item, ...overlay}), massOpts);
     sendJson(req, res, 200, buildMassResult(r));
   };
 
@@ -323,8 +323,9 @@ export const createHandler = (adapter, options = {}) => {
     const opts = buildListOptions(query);
     const {index} = resolveSort(query);
     const example = exampleFromContext(query, body);
+    const massOpts = buildMassOptions(query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
-    const r = await adapter.moveListByParams(params, item => ({...item, ...overlay}), parseMassOptions(query));
+    const r = await adapter.moveListByParams(params, item => ({...item, ...overlay}), massOpts);
     sendJson(req, res, 200, buildMassResult(r));
   };
 

@@ -158,6 +158,7 @@ Each module is independently importable via the `exports` map; consumers can use
 - **Every single-op write funnels through `dispatchWrite(client, batch, checks)`** (`src/adapter/transaction-upgrade.js`). Build descriptor → `hooks.checkConsistency(batch)` → `null` means single-Command fast path; any array (even `[]`) upgrades to `TransactWriteItems` with the main op plus the returned descriptors. Combined count > `TRANSACTION_LIMIT` (100) → `TransactionLimitExceededError`.
 - **Every `make*` builder returns a discriminated `BatchDescriptor`** — `{action: 'get'|'check'|'put'|'patch'|'delete', params}` (plus `adapter` on `makeGet`). Compose with `applyTransaction` / `applyBatch` / `getBatch` / `getTransaction`.
 - **Built-in prepare/revive/prepareKey steps** run before user hooks when the relevant declarative options are set (§ Declarative schema).
+- **A mass op never runs wider than its options.** `_applyScope` is the one place `options.filter` / `options.search` / `options.asOf` become conditions, for the list reads and the four `*ListByParams` mass methods; `_applyMassScope` refuses a `search` that adds no condition (`400 BadSearch`). `_buildListParams` applies neither, so a route passes the same options on to the method that takes its params (`buildMassOptions`).
 
 ### Read-path invariants
 

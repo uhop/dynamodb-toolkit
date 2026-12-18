@@ -21,6 +21,7 @@ export {
   type CloneOptions,
   type MoveOptions,
   type MassOptions,
+  type MassListOptions,
   type ListOptions,
   type BatchDescriptor
 } from './adapter/adapter.js';

@@ -4102,3 +4102,69 @@ test('typeField: rejects non-string', t => {
   t.throws(() => new Adapter({client, table: 'T', keyFields: ['name'], typeField: ''}), 'empty string');
   t.throws(() => new Adapter({client, table: 'T', keyFields: ['name'], typeField: 42}), 'number');
 });
+
+// --- options.filter / options.search on the mass list methods ---
+
+const massListMethods = {
+  deleteListByParams: (adapter, options) => adapter.deleteListByParams({TableName: TABLE}, options),
+  cloneListByParams: (adapter, options) => adapter.cloneListByParams({TableName: TABLE}, x => x, options),
+  moveListByParams: (adapter, options) => adapter.moveListByParams({TableName: TABLE}, x => x, options),
+  editListByParams: (adapter, options) => adapter.editListByParams({TableName: TABLE}, x => x, options)
+};
+
+const makeScopedAdapter = overrides => {
+  const sent = [];
+  const {adapter} = makeAdapter(
+    async cmd => {
+      sent.push(cmd);
+      return {Items: []};
+    },
+    {filterable: {status: ['eq']}, searchable: {name: 1}, ...overrides}
+  );
+  return {adapter, sent};
+};
+
+const statusIsStale = [{field: 'status', op: 'eq', value: 'stale'}];
+
+for (const [name, run] of Object.entries(massListMethods)) {
+  for (const [suffix, overrides] of [
+    ['', {searchablePrefix: '_search-'}],
+    [' with versionField', {searchablePrefix: '_search-', technicalPrefix: '_', versionField: '_v'}]
+  ]) {
+    test(`${name}: honors options.filter and options.search${suffix}`, async t => {
+      const {adapter, sent} = makeScopedAdapter(overrides);
+      await run(adapter, {filter: statusIsStale, search: 'EAR'});
+      t.equal(sent.length, 1);
+      const {FilterExpression, ExpressionAttributeNames, ExpressionAttributeValues} = sent[0].input;
+      t.matchString(FilterExpression, /^\(#ff\d = :ffv\d\) AND \(contains\(#sr\d, :flt\d\)\)$/);
+      t.ok(Object.values(ExpressionAttributeNames).includes('status'));
+      t.ok(Object.values(ExpressionAttributeNames).includes('_search-name'));
+      t.deepEqual(Object.values(ExpressionAttributeValues), ['stale', 'ear']);
+    });
+  }
+
+  test(`${name}: refuses a search that adds no condition`, async t => {
+    for (const [overrides, options] of [
+      [{searchable: {}}, {search: 'ear'}],
+      [{}, {search: 'ear', fields: ['status']}],
+      [{searchable: {}}, {search: 'ear', filter: statusIsStale}]
+    ]) {
+      const {adapter, sent} = makeScopedAdapter(overrides);
+      let err;
+      try {
+        await run(adapter, options);
+      } catch (e) {
+        err = e;
+      }
+      t.equal(err?.code, 'BadSearch');
+      t.equal(err?.status, 400);
+      t.equal(sent.length, 0);
+    }
+  });
+}
+
+test('getList: applies options.filter and options.search once', async t => {
+  const {adapter, sent} = makeScopedAdapter();
+  await adapter.getList({filter: statusIsStale, search: 'ear', needTotal: false, limit: 10, offset: 0});
+  t.matchString(sent[0].input.FilterExpression, /^\(#ff0 = :ffv0\) AND \(contains\(#sr1, :flt1\)\)$/);
+});

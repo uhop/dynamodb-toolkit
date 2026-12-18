@@ -189,7 +189,17 @@ interface MassOptions {
   includeDescriptor?: boolean;        // include reserved descriptor row in the scan
   retry?: RetryOptions;               // batch-I/O retry override; defaults to adapter.retry
 }
+
+// deleteListByParams / cloneListByParams / moveListByParams / editListByParams
+interface MassListOptions extends MassOptions {
+  filter?: FilterClause[];            // as in ListOptions; needs the fields in `filterable`
+  search?: string;                    // as in ListOptions; needs `searchable`
+  fields?: string | string[] | null;  // narrows `search` to these fields; not a projection
+  caseSensitive?: boolean;
+}
 ```
+
+The four `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
 
 Methods:
 - `putItems(items, options?)` → `{processed}`
@@ -607,7 +617,7 @@ createServer(handler).listen(3000);
 | `DELETE` | `/:key` | `delete` (204, idempotent) |
 | `PUT` | `/:key/-clone` / `/:key/-move` | single-item `clone` / `move` |
 
-Method prefix `-` is configurable via `policy.methodPrefix`. `keyFromPath` default uses `adapter.keyFields[0].name`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`. The mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` and `?resume=<token>` (parsed by `parseMassOptions`); their response body is `buildMassResult` — `{processed, skipped?, failed?, conflicts?, cursor?}` with optional keys only when non-empty.
+Method prefix `-` is configurable via `policy.methodPrefix`. `keyFromPath` default uses `adapter.keyFields[0].name`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`. The mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` and `?resume=<token>` (parsed by `parseMassOptions`); their response body is `buildMassResult` — `{processed, skipped?, failed?, conflicts?, cursor?}` with optional keys only when non-empty. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
 
 ### 7.2 Query parameters
 

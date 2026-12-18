@@ -162,7 +162,25 @@ export const runRestContract = (label, withClient) => {
       const res = await call('/?eq-name=earth', {method: 'DELETE'});
       t.equal(res.status, 200);
       t.equal(adapter.calls[1].fn, 'deleteListByParams');
+      t.deepEqual(adapter.calls[1].opts.filter, [{field: 'name', op: 'eq', value: 'earth'}]);
     });
+  });
+
+  test(`${label}: mass routes pass filter + search + fields to the adapter`, async t => {
+    for (const [path, method] of [
+      ['/', 'DELETE'],
+      ['/-clone', 'PUT'],
+      ['/-move', 'PUT']
+    ]) {
+      const adapter = makeMockAdapter();
+      await withClient(adapter, async call => {
+        await call(path + '?eq-name=earth&search=ear&fields=name', {method, ...(method === 'PUT' && JSON_INIT({}))});
+        const {opts} = adapter.calls[1];
+        t.deepEqual(opts.filter, [{field: 'name', op: 'eq', value: 'earth'}]);
+        t.equal(opts.search, 'ear');
+        t.deepEqual(opts.fields, ['name']);
+      });
+    }
   });
 
   test(`${label}: DELETE / — mass wire options plumbed + rich result surfaced`, async t => {

@@ -12,7 +12,6 @@ import {
   parseFields,
   parseFlag,
   parseCursor,
-  parseMassOptions,
   buildEnvelope,
   buildMassResult,
   paginationLinks,
@@ -22,6 +21,7 @@ import {
   resolveSort,
   validateWriteBody
 } from '../rest-core/index.js';
+import {buildMassOptions} from '../rest-core/builders/build-mass-options.js';
 import {matchRoute} from '../handler/index.js';
 
 const json = (status, body) => ({type: 'json', status, body});
@@ -124,8 +124,9 @@ export const createEngine = (adapter, options = {}) => {
         })
       );
     }
+    const massOpts = buildMassOptions(ctx.query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
-    const r = await adapter.deleteListByParams(params, parseMassOptions(ctx.query));
+    const r = await adapter.deleteListByParams(params, massOpts);
     return json(200, buildMassResult(r));
   };
 
@@ -191,8 +192,9 @@ export const createEngine = (adapter, options = {}) => {
     const opts = buildListOptions(ctx.query, policy);
     const {index} = resolveSort(ctx.query, sortableIndices);
     const example = makeExample(ctx, body);
+    const massOpts = buildMassOptions(ctx.query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
-    const r = await adapter.cloneListByParams(params, item => ({...item, ...overlay}), parseMassOptions(ctx.query));
+    const r = await adapter.cloneListByParams(params, item => ({...item, ...overlay}), massOpts);
     return json(200, buildMassResult(r));
   };
 
@@ -202,8 +204,9 @@ export const createEngine = (adapter, options = {}) => {
     const opts = buildListOptions(ctx.query, policy);
     const {index} = resolveSort(ctx.query, sortableIndices);
     const example = makeExample(ctx, body);
+    const massOpts = buildMassOptions(ctx.query, opts);
     const params = await adapter._buildListParams(opts, false, example, index);
-    const r = await adapter.moveListByParams(params, item => ({...item, ...overlay}), parseMassOptions(ctx.query));
+    const r = await adapter.moveListByParams(params, item => ({...item, ...overlay}), massOpts);
     return json(200, buildMassResult(r));
   };
 

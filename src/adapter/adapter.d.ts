@@ -482,6 +482,19 @@ export interface MassOptions {
   retry?: RetryOptions;
 }
 
+/**
+ * Options for the mass list methods (`deleteListByParams` / `cloneListByParams` /
+ * `moveListByParams` / `editListByParams`): `filter` and `search` scope the
+ * operation to the rows that `getListByParams` lists with the same options.
+ *
+ * A `search` that covers no searchable field, in `searchable` or in `fields`,
+ * throws (`status: 400`, `code: 'BadSearch'`): the operation would run unscoped.
+ */
+export interface MassListOptions extends MassOptions, Pick<ListOptions, 'filter' | 'search' | 'caseSensitive'> {
+  /** Narrows `search` to these fields. Not a projection. */
+  fields?: ListOptions['fields'];
+}
+
 /** Options for list reads (`getList` / `getListByParams` / `getPage` / `getPageByParams`). */
 export interface ListOptions {
   /** Zero-based starting offset. Default `0`. Offset paging only — ignored by `getPage*`. */
@@ -1015,7 +1028,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * @returns `MassOpResult` — `processed` counts delete actions accepted;
    *   `cursor` present when stopped by `maxItems`.
    */
-  deleteListByParams(params: Record<string, unknown>, options?: MassOptions): Promise<MassOpResult>;
+  deleteListByParams(params: Record<string, unknown>, options?: MassListOptions): Promise<MassOpResult>;
   /**
    * Clone each item identified by a key, optionally transformed by `mapFn`.
    *
@@ -1037,7 +1050,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * @returns `MassOpResult` — `processed` counts copies written;
    *   `cursor` present when stopped by `maxItems`.
    */
-  cloneListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassOptions): Promise<MassOpResult>;
+  cloneListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassListOptions): Promise<MassOpResult>;
   /**
    * Move each item identified by a key (paired put + delete chunks).
    * With `versionField` declared it moves item by item instead, since
@@ -1066,7 +1079,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *   {@link Adapter.rename} (`BatchWriteItem` takes no condition), and `processed`
    *   counts items moved.
    */
-  moveListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassOptions): Promise<MassOpResult>;
+  moveListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassListOptions): Promise<MassOpResult>;
   /**
    * Resumable per-item edit across a `Query` / `Scan` scope. For each
    * item in the scan, runs `mapFn(revived)` → shallow-diff → emit
@@ -1085,7 +1098,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * another writer) are bucketed into `skipped` via the
    * `ConditionalCheckFailed` on the existence guard.
    */
-  editListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassOptions & EditOptions): Promise<MassOpResult>;
+  editListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassListOptions & EditOptions): Promise<MassOpResult>;
   /**
    * Subtree rename macro: put every item from the `fromExample` scope
    * to the `toExample` scope, then delete the source. Constructive
@@ -1194,11 +1207,11 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
   /** @deprecated Use {@link Adapter.putItems}. Removed in a future minor. */
   putAll(items: (TItem | Raw<TItem>)[], options?: MassOptions): Promise<{processed: number}>;
   /** @deprecated Use {@link Adapter.deleteListByParams}. Removed in a future minor. */
-  deleteAllByParams(params: Record<string, unknown>, options?: MassOptions): Promise<MassOpResult>;
+  deleteAllByParams(params: Record<string, unknown>, options?: MassListOptions): Promise<MassOpResult>;
   /** @deprecated Use {@link Adapter.cloneListByParams}. Removed in a future minor. */
-  cloneAllByParams(params: Record<string, unknown>, mapFn?: (item: TItem) => TItem, options?: MassOptions): Promise<MassOpResult>;
+  cloneAllByParams(params: Record<string, unknown>, mapFn?: (item: TItem) => TItem, options?: MassListOptions): Promise<MassOpResult>;
   /** @deprecated Use {@link Adapter.moveListByParams}. Removed in a future minor. */
-  moveAllByParams(params: Record<string, unknown>, mapFn?: (item: TItem) => TItem, options?: MassOptions): Promise<MassOpResult>;
+  moveAllByParams(params: Record<string, unknown>, mapFn?: (item: TItem) => TItem, options?: MassListOptions): Promise<MassOpResult>;
 
   // --- Batch builders ---
 

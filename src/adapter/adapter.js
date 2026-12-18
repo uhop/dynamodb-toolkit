@@ -1313,10 +1313,7 @@ export class Adapter {
   }
 
   async editListByParams(params, mapFn, options) {
-    let p = this._cloneParams(params);
-    p = this._applyAsOf(p, options?.asOf);
-    p = this._hideDescriptor(p, options);
-    p = cleanParams(p);
+    const p = this._applyMassScope(this._cloneParams(params), options);
 
     return runPaged(this.client, p, options, async items => {
       let processed = 0;
@@ -1822,12 +1819,32 @@ export class Adapter {
     return this.getListByParams(params, options);
   }
 
-  // Honor options.filter / options.search / options.asOf the same
-  // way the mass-op list methods (`deleteListByParams` etc.) do —
-  // otherwise passing these through a hand-built-params path would
-  // silently ignore them. Both entry points (getList / getPage via
-  // `_buildListParams`, and *ByParams via hand-built params) funnel
-  // through here.
+  _applySearch(params, options) {
+    if (!options?.search) return params;
+    return buildSearch(this.searchable, options.search, {fields: options.fields, prefix: this.searchablePrefix, caseSensitive: options.caseSensitive}, params);
+  }
+
+  // The one place options.filter / options.search / options.asOf become
+  // conditions, for the list reads and the mass list methods alike.
+  _applyScope(params, options) {
+    if (options?.filter && options.filter.length) params = this.applyFilter(params, options.filter);
+    params = this._applySearch(params, options);
+    params = this._applyAsOf(params, options?.asOf);
+    return this._hideDescriptor(params, options);
+  }
+
+  // A search over no searchable field adds no condition: a read lists
+  // everything, but a mass op must not write to everything.
+  _applyMassScope(params, options) {
+    if (options?.search && !this._applySearch({}, options).FilterExpression) {
+      throw Object.assign(new Error("'search' covers no searchable field, so the operation would run unscoped. Check options.searchable and 'fields'."), {
+        status: 400,
+        code: 'BadSearch'
+      });
+    }
+    return cleanParams(this._applyScope(params, options));
+  }
+
   _prepareListParams(params, options) {
     this._checkConsistentRead(params);
     const isIndirect = this._isIndirect(params, options);
@@ -1836,20 +1853,7 @@ export class Adapter {
       delete activeParams.ProjectionExpression;
       activeParams = addProjection(activeParams, this.primaryKeyAttrs, null, true);
     }
-    if (options?.filter && options.filter.length) {
-      activeParams = this.applyFilter(activeParams, options.filter);
-    }
-    if (options?.search) {
-      activeParams = buildSearch(
-        this.searchable,
-        options.search,
-        {fields: options.fields, prefix: this.searchablePrefix, caseSensitive: options.caseSensitive},
-        activeParams
-      );
-    }
-    activeParams = this._applyAsOf(activeParams, options?.asOf);
-    activeParams = this._hideDescriptor(activeParams, options);
-    return {activeParams: cleanParams(activeParams), isIndirect};
+    return {activeParams: cleanParams(this._applyScope(activeParams, options)), isIndirect};
   }
 
   // Indirect second hop + revive — shared tail of getListByParams / getPageByParams.
@@ -1940,11 +1944,7 @@ export class Adapter {
   }
 
   async deleteListByParams(params, options) {
-    let p = this._cloneParams(params);
-    p = addProjection(p, this.primaryKeyAttrs.join(','), null, true);
-    p = this._applyAsOf(p, options?.asOf);
-    p = this._hideDescriptor(p, options);
-    p = cleanParams(p);
+    const p = this._applyMassScope(addProjection(this._cloneParams(params), this.primaryKeyAttrs.join(','), null, true), options);
 
     const retry = options?.retry ?? this.retry;
     return runPaged(this.client, p, options, async items => {
@@ -1981,10 +1981,7 @@ export class Adapter {
   }
 
   async cloneListByParams(params, mapFn, options) {
-    let p = this._cloneParams(params);
-    p = this._applyAsOf(p, options?.asOf);
-    p = this._hideDescriptor(p, options);
-    p = cleanParams(p);
+    const p = this._applyMassScope(this._cloneParams(params), options);
 
     const useConditionPath = options?.ifNotExists || options?.ifExists;
     const retry = options?.retry ?? this.retry;
@@ -2080,10 +2077,7 @@ export class Adapter {
   }
 
   async moveListByParams(params, mapFn, options) {
-    let p = this._cloneParams(params);
-    p = this._applyAsOf(p, options?.asOf);
-    p = this._hideDescriptor(p, options);
-    p = cleanParams(p);
+    const p = this._applyMassScope(this._cloneParams(params), options);
     if (this.versionField) return this._subtreeRename(p, mapFn, options);
 
     const retry = options?.retry ?? this.retry;
@@ -2176,11 +2170,9 @@ export class Adapter {
         p = addProjection(p, options.fields, this.projectionFieldMap);
       }
     }
-    // `<op>-<field>=<value>` and `?search=<text>` translations have
-    // moved to `getListByParams` so both entry points (`getList` via
-    // example + options, and `getListByParams` via hand-built params)
-    // apply filters consistently. `_buildListParams` stops at
-    // example → base params + index / projection / consistency.
+    // options.filter / options.search are not applied here: the *ListByParams
+    // method that takes these params does it (`_applyScope`), so it needs
+    // the same options.
     return p;
   }
 }

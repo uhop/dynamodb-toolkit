@@ -140,6 +140,8 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 - `swapPrefix(srcPrefix, dstPrefix)` → mapFn that rewrites the leading keyField prefix. Throws at apply time when an item doesn't match `srcPrefix` (signals a mis-scoped upstream query).
 - `overlayFields(overlay)` → mapFn merging a static object into each item.
 
+The four `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
+
 Deprecated mass-op aliases (still work via `warnOnce`, removed in a future minor): `putAll`, `deleteAllByParams`, `cloneAllByParams`, `moveAllByParams`, plus `getAll` / `getAllByParams` on reads.
 
 ### Cascade primitives (requires `relationships.structural`)
@@ -229,7 +231,7 @@ createServer(handler).listen(3000);
 
 `HEAD /:key` auto-promotes to `GET /:key` (body stripped). Method prefix `-` is configurable via `policy.methodPrefix`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`.
 
-Mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs.
+Mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
 
 ### Query parameters
 

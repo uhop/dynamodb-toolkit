@@ -42,6 +42,7 @@ beforeAll(async () => {
     table: ctx.tableName,
     keyFields: ['name'],
     searchable: {name: 1, climate: 1, terrain: 1},
+    filterable: {climate: ['eq']},
     hooks: {
       prepare(item, isPatch) {
         const out = {};
@@ -313,6 +314,40 @@ test('REST: PUT /-clone-by-names clones with body overlay', t =>
     // cleanup
     await fetch(`${base}/Original`, {method: 'DELETE'});
     await fetch(`${base}/OriginalCopy`, {method: 'DELETE'});
+  }));
+
+// --- collection mass writes ---
+
+test('REST: PUT /-clone, PUT /-move, and DELETE / write to the rows in scope alone', t =>
+  run(t, async base => {
+    const send = async (method, path, body) => {
+      const res = await fetch(base + path, {method, ...(body && {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})});
+      const text = await res.text();
+      return {status: res.status, body: text ? JSON.parse(text) : null};
+    };
+    const total = async () => (await send('GET', '/?limit=1')).body.total;
+
+    const before = await total();
+    await send('POST', '/', {name: 'Scope1', climate: 'scoped'});
+
+    const cloned = await send('PUT', '/-clone?eq-climate=scoped', {name: 'Scope2', climate: 'cloned'});
+    t.equal(cloned.body.processed, 1);
+    t.equal(await total(), before + 2);
+
+    const moved = await send('PUT', '/-move?search=cloned', {name: 'Scope3', climate: 'moved'});
+    t.equal(moved.status, 200);
+    t.equal((await send('GET', '/Scope2')).status, 404);
+    t.equal((await send('GET', '/Scope3')).body.climate, 'moved');
+    t.equal(await total(), before + 2);
+
+    t.equal((await send('DELETE', '/?eq-climate=moved')).body.processed, 1);
+    t.equal((await send('DELETE', '/?search=scope1')).body.processed, 1);
+    t.equal(await total(), before);
+
+    const refused = await send('DELETE', '/?search=scope1&fields=gravity');
+    t.equal(refused.status, 400);
+    t.equal(refused.body.code, 'BadSearch');
+    t.equal(await total(), before);
   }));
 
 // --- error mapping ---
