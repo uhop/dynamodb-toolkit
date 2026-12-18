@@ -267,6 +267,34 @@ export const createEngine = (adapter, options = {}) => {
 
   const methodNotAllowed = () => error(Object.assign(new Error('Method not allowed for this route'), {status: 405, code: 'MethodNotAllowed'}));
 
+  const byKeys = {__proto__: null, GET: handleGetByNames, DELETE: handleDeleteByNames};
+  const cloneByKeys = {__proto__: null, PUT: handleCloneByNames};
+  const moveByKeys = {__proto__: null, PUT: handleMoveByNames};
+
+  // Route kind, then its method name, then HTTP method. Null prototypes: the
+  // names come from the URL.
+  const routes = {
+    root: {__proto__: null, GET: handleGetAll, POST: handlePost, DELETE: handleDeleteAll},
+    collectionMethod: {
+      __proto__: null,
+      'by-keys': byKeys,
+      'by-names': byKeys,
+      load: {__proto__: null, PUT: handleLoad},
+      clone: {__proto__: null, PUT: handleCloneAll},
+      move: {__proto__: null, PUT: handleMoveAll},
+      'clone-by-keys': cloneByKeys,
+      'clone-by-names': cloneByKeys,
+      'move-by-keys': moveByKeys,
+      'move-by-names': moveByKeys
+    },
+    item: {__proto__: null, GET: handleItemGet, PUT: handleItemPut, PATCH: handleItemPatch, DELETE: handleItemDelete},
+    itemMethod: {
+      __proto__: null,
+      clone: {__proto__: null, PUT: handleItemClone},
+      move: {__proto__: null, PUT: handleItemMove}
+    }
+  };
+
   // Returns null for an unrecognized route shape — the port decides what a
   // miss means (Express/Koa fall through to the middleware chain, fetch runs
   // onMiss, Lambda answers 404, node:http answers 405).
@@ -275,41 +303,11 @@ export const createEngine = (adapter, options = {}) => {
     const route = matchRoute(ctx.method, ctx.path, policy.methodPrefix);
     if (route.kind === 'unknown') return null;
 
+    const handlers = 'name' in route ? routes[route.kind][route.name] : routes[route.kind];
     try {
-      switch (route.kind) {
-        case 'root':
-          if (route.method === 'GET') return await handleGetAll(ctx);
-          if (route.method === 'POST') return await handlePost(ctx);
-          if (route.method === 'DELETE') return await handleDeleteAll(ctx);
-          break;
-        case 'collectionMethod': {
-          const byKeys = route.name === 'by-keys' || route.name === 'by-names';
-          if (route.method === 'GET' && byKeys) return await handleGetByNames(ctx);
-          if (route.method === 'DELETE' && byKeys) return await handleDeleteByNames(ctx);
-          if (route.method === 'PUT' && route.name === 'load') return await handleLoad(ctx);
-          if (route.method === 'PUT' && route.name === 'clone') return await handleCloneAll(ctx);
-          if (route.method === 'PUT' && route.name === 'move') return await handleMoveAll(ctx);
-          if (route.method === 'PUT' && (route.name === 'clone-by-keys' || route.name === 'clone-by-names')) return await handleCloneByNames(ctx);
-          if (route.method === 'PUT' && (route.name === 'move-by-keys' || route.name === 'move-by-names')) return await handleMoveByNames(ctx);
-          break;
-        }
-        case 'item': {
-          const key = keyFromPath(route.key, adapter);
-          if (route.method === 'GET') return await handleItemGet(ctx, key);
-          if (route.method === 'PUT') return await handleItemPut(ctx, key);
-          if (route.method === 'PATCH') return await handleItemPatch(ctx, key);
-          if (route.method === 'DELETE') return await handleItemDelete(ctx, key);
-          break;
-        }
-        case 'itemMethod': {
-          const key = keyFromPath(route.key, adapter);
-          if (route.method === 'PUT' && route.name === 'clone') return await handleItemClone(ctx, key);
-          if (route.method === 'PUT' && route.name === 'move') return await handleItemMove(ctx, key);
-          break;
-        }
-      }
-      // Route shape matched, but no handler for this method — explicit 405.
-      return methodNotAllowed();
+      const key = 'key' in route ? keyFromPath(route.key, adapter) : undefined;
+      const handler = handlers?.[route.method];
+      return handler ? await handler(ctx, key) : methodNotAllowed();
     } catch (err) {
       return error(err);
     }
