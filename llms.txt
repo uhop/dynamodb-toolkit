@@ -94,7 +94,7 @@ Structured filter per query-param: `?<op>-<field>=<value>`. Multi-value ops use 
 | `ct` | `contains` | scalar |
 | `ex` `nx` | `attribute_exists` / `_not_exists` | none |
 
-Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`; the rest land in `FilterExpression`.
+With an `eq` on the partition key (or a `KeyConditionExpression` already in `params`) the request is a Query: the clauses on the target's pk/sk go to `KeyConditionExpression`, one per key attribute, `ge` with `le` on the sort key merged into `BETWEEN`. Another combination on a key attribute throws `BadFilterCombination` (422), since DynamoDB takes no filter on a key attribute in a Query. Without one, the request is a Scan and every clause goes to `FilterExpression`.
 
 ### Free-form search
 
@@ -114,7 +114,7 @@ Clauses that match a table/index pk/sk auto-promote to `KeyConditionExpression`;
 - `buildKey(values, {self?, partial?, indexName?}?, params?)` → builds `KeyConditionExpression`. Contiguous-from-start `values` keyed by `keyFields` names. Defaults to children: a `begins_with` matching every descendant, the row at `values` excluded; `{self: true}` includes self + descendants (no trailing separator); `{partial: 'Bui'}` narrows the next tier.
 - `typeOf(item)` → `string | number | undefined`. Priority: `typeDiscriminator` value → `typeLabels[depth-1]` → raw depth → undefined.
 - `findIndexForSort(field)` → index name matching `sk.name === field`. Prefers LSI over GSI. Throws `NoIndexForSortField` when nothing matches.
-- `applyFilter(params, clauses)` → mutates `params`. Compiles `FilterClause[]` into expression(s), auto-promoting index-compatible clauses (one per key component; losers fall to `FilterExpression` and are listed on a non-enumerable `params.filterFallbacks` diagnostic).
+- `applyFilter(params, clauses)` → mutates `params`. Compiles `FilterClause[]` into expression(s), auto-promoting key clauses in a Query. Sort-key clauses that filter a Scan are listed on a non-enumerable `params.filterFallbacks` diagnostic.
 - `coerceFilterValue(field, value)` → value coerced to the field's declared type (`filterable` `{ops, type}` → keyFields / index keys → `'string'` pass-through). Public for custom filter paths.
 
 ### Writes — single
@@ -261,7 +261,7 @@ Wire casing: multi-word query params are kebab-case (`max-items`); response enve
 
 ### Error mapping
 
-Per `policy.statusCodes`: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → 409, `ValidationException` and the toolkit's refusals of a request (`BadFilterField`, `BadFilterOp`, `BadFilterValue`, `BadVersion` (a `versionField` value that isn't a number), `ReservedField` (a field or a patch path under `technicalPrefix`), `NoIndexForSortField`, `ConsistentReadOnGSIRejected`) → 422, `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → 429, 5xx SDK → 503, else → 500. An error with its own `.status` keeps it: malformed input is a 400 with a `code` (`BadBody`, `BadJsonBody`, `BadLoadBody`, `BadPatch`, `BadFields`, `BadKey`, `BadCursor`, `BadFormat`, `BadSearch`).
+Per `policy.statusCodes`: `ConditionalCheckFailedException` / `TransactionCanceledException` / `TransactionConflictException` → 409, `ValidationException` and the toolkit's refusals of a request (`BadFilterField`, `BadFilterOp`, `BadFilterValue`, `BadFilterCombination`, `BadVersion` (a `versionField` value that isn't a number), `ReservedField` (a field or a patch path under `technicalPrefix`), `NoIndexForSortField`, `ConsistentReadOnGSIRejected`) → 422, `ProvisionedThroughputExceededException` / `RequestLimitExceeded` → 429, 5xx SDK → 503, else → 500. An error with its own `.status` keeps it: malformed input is a 400 with a `code` (`BadBody`, `BadJsonBody`, `BadLoadBody`, `BadPatch`, `BadFields`, `BadKey`, `BadCursor`, `BadFormat`, `BadSearch`).
 
 ## Framework adapters
 

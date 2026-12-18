@@ -20,7 +20,7 @@ const makeAdapter = () => {
     versionField: '_v',
     searchable: {climate: 1},
     searchablePrefix: '_search-',
-    filterable: {status: ['eq', 'in', 'btw'], year: {ops: ['eq'], type: 'number'}},
+    filterable: {status: ['eq', 'in', 'btw'], year: {ops: ['eq'], type: 'number'}, kind: ['eq'], mass: {ops: ['gt', 'lt', 'ne'], type: 'number'}},
     indices: {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}}}
   });
   return {adapter, sent};
@@ -41,6 +41,8 @@ const REFUSED = [
   ['GET', '/?eq-year=abc', undefined, 422, 'BadFilterValue'],
   ['GET', '/?in-status=', undefined, 422, 'BadFilterValue'],
   ['GET', '/?btw-status=1', undefined, 422, 'BadFilterValue'],
+  ['GET', '/?sort=mass&eq-kind=p&gt-mass=1&lt-mass=5', undefined, 422, 'BadFilterCombination'],
+  ['DELETE', '/?sort=mass&eq-kind=p&ne-mass=1', undefined, 422, 'BadFilterCombination'],
   ['GET', '/?sort=color', undefined, 422, 'NoIndexForSortField'],
   ['GET', '/?sort=mass&consistent=yes', undefined, 422, 'ConsistentReadOnGSIRejected'],
   ['GET', '/?fields=*unknown', undefined, 400, 'BadFields'],

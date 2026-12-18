@@ -3686,71 +3686,128 @@ test('applyFilter: eq on partition key auto-promotes to KeyConditionExpression',
   t.equal(p.filterFallbacks, undefined, 'no fallback signal on clean promotion');
 });
 
-test('applyFilter: beg on structural-key sort-key auto-promotes', t => {
-  const client = makeMockClient(async () => ({}));
-  const adapter = new Adapter({
-    client,
+const makeKeyedAdapter = () =>
+  new Adapter({
+    client: makeMockClient(async () => ({})),
     table: 'T',
-    keyFields: ['state', 'rentalName'],
-    structuralKey: '-sk',
-    filterable: {'-sk': ['beg']}
+    keyFields: ['name'],
+    filterable: {
+      kind: ['eq', 'ne', 'in'],
+      mass: {ops: ['eq', 'ne', 'lt', 'le', 'gt', 'ge', 'btw', 'ex'], type: 'number'},
+      name: ['eq', 'beg'],
+      status: ['eq']
+    },
+    indices: {'by-mass': {type: 'gsi', pk: 'kind', sk: {name: 'mass', type: 'number'}}}
   });
-  const p = adapter.applyFilter({}, [{field: '-sk', op: 'beg', value: 'TX|Dallas|'}]);
-  t.matchString(p.KeyConditionExpression, /begins_with\(#ff0, :ffv0\)/);
-});
 
-test('applyFilter: comparison op on sort key auto-promotes to KeyCondition', t => {
-  const client = makeMockClient(async () => ({}));
-  const adapter = new Adapter({
-    client,
-    table: 'T',
-    keyFields: ['state', 'rentalName'],
-    structuralKey: '-sk',
-    filterable: {'-sk': ['lt', 'le', 'gt', 'ge']}
-  });
-  for (const op of ['lt', 'le', 'gt', 'ge']) {
-    const p = adapter.applyFilter({}, [{field: '-sk', op, value: 'TX|Dallas'}]);
-    t.ok(p.KeyConditionExpression, 'sort-key comparison goes to KC not FE');
-    t.equal(p.FilterExpression, undefined);
+const onIndex = {IndexName: 'by-mass'};
+const clause = (op, field, value) => ({field, op, value});
+const isPlanet = clause('eq', 'kind', 'planet');
+
+// A compiled expression with its placeholders replaced by what they stand for.
+const resolved = (params, expression) =>
+  params[expression]?.replace(/[:#]\w+/g, alias =>
+    alias[0] === '#' ? params.ExpressionAttributeNames[alias] : JSON.stringify(params.ExpressionAttributeValues[alias])
+  );
+
+test('applyFilter: one sort-key clause joins the partition key in the key condition', t => {
+  for (const [given, expected] of [
+    [clause('eq', 'mass', '3'), 'mass = 3'],
+    [clause('lt', 'mass', '3'), 'mass < 3'],
+    [clause('le', 'mass', '3'), 'mass <= 3'],
+    [clause('gt', 'mass', '3'), 'mass > 3'],
+    [clause('ge', 'mass', '3'), 'mass >= 3'],
+    [clause('btw', 'mass', ['3', '5']), 'mass BETWEEN 3 AND 5']
+  ]) {
+    for (const clauses of [
+      [isPlanet, given],
+      [given, isPlanet]
+    ]) {
+      const p = makeKeyedAdapter().applyFilter({...onIndex}, clauses);
+      t.equal(resolved(p, 'KeyConditionExpression'), 'kind = "planet" AND ' + expected);
+      t.equal(p.FilterExpression, undefined);
+    }
   }
 });
 
-test('applyFilter: second sort-key clause falls back to FilterExpression', t => {
-  const client = makeMockClient(async () => ({}));
+test('applyFilter: beg on the structural key joins the partition key', t => {
   const adapter = new Adapter({
-    client,
+    client: makeMockClient(async () => ({})),
     table: 'T',
     keyFields: ['state', 'rentalName'],
     structuralKey: '-sk',
-    filterable: {'-sk': ['gt', 'lt']}
+    filterable: {state: ['eq'], '-sk': ['beg']}
   });
-  const p = adapter.applyFilter({}, [
-    {field: '-sk', op: 'gt', value: 'TX|A'},
-    {field: '-sk', op: 'lt', value: 'TX|Z'}
-  ]);
-  t.ok(p.KeyConditionExpression, 'first sk clause promoted');
-  t.matchString(p.KeyConditionExpression, /#ff0 > :ffv0/);
-  t.ok(p.FilterExpression, 'second sk clause falls to FE (KCE allows one per component)');
-  t.matchString(p.FilterExpression, /#ff1 < :ffv1/);
-  t.deepEqual(p.filterFallbacks, [{field: '-sk', op: 'lt'}], 'fallback surfaced on params');
-  t.notOk(Object.keys(p).includes('filterFallbacks'), 'diagnostic is non-enumerable');
+  const p = adapter.applyFilter({}, [clause('eq', 'state', 'TX'), clause('beg', '-sk', 'TX|Dallas|')]);
+  t.equal(resolved(p, 'KeyConditionExpression'), 'state = "TX" AND begins_with(-sk, "TX|Dallas|")');
 });
 
-test('applyFilter: second pk clause falls back to FilterExpression', t => {
-  const client = makeMockClient(async () => ({}));
-  const adapter = new Adapter({
-    client,
-    table: 'T',
-    keyFields: ['state'],
-    filterable: {state: ['eq']}
-  });
-  const p = adapter.applyFilter({}, [
-    {field: 'state', op: 'eq', value: 'TX'},
-    {field: 'state', op: 'eq', value: 'CA'}
+test('applyFilter: ge and le on the sort key merge into BETWEEN', t => {
+  for (const range of [
+    [clause('ge', 'mass', '2'), clause('le', 'mass', '4')],
+    [clause('le', 'mass', '4'), clause('ge', 'mass', '2')]
+  ]) {
+    const p = makeKeyedAdapter().applyFilter({...onIndex}, [isPlanet, ...range, clause('eq', 'status', 'live')]);
+    t.equal(resolved(p, 'KeyConditionExpression'), 'kind = "planet" AND mass BETWEEN 2 AND 4');
+    t.equal(resolved(p, 'FilterExpression'), 'status = "live"');
+  }
+});
+
+test('applyFilter: a Query refuses key clauses that DynamoDB cannot combine', t => {
+  const kindIs = {
+    ...onIndex,
+    KeyConditionExpression: '#k = :mass',
+    ExpressionAttributeNames: {'#k': 'kind'},
+    ExpressionAttributeValues: {':mass': 'planet'}
+  };
+  for (const [params, clauses] of [
+    [onIndex, [isPlanet, clause('gt', 'mass', '1'), clause('lt', 'mass', '5')]],
+    [onIndex, [isPlanet, clause('ge', 'mass', '1'), clause('lt', 'mass', '5')]],
+    [onIndex, [isPlanet, clause('ge', 'mass', '1'), clause('le', 'mass', '5'), clause('ne', 'mass', '3')]],
+    [onIndex, [isPlanet, clause('ne', 'mass', '3')]],
+    [onIndex, [isPlanet, {field: 'mass', op: 'ex'}]],
+    [onIndex, [isPlanet, clause('eq', 'kind', 'moon')]],
+    [kindIs, [isPlanet]],
+    [kindIs, [clause('ne', 'kind', 'moon')]],
+    [{...kindIs, KeyConditionExpression: '#k = :mass AND mass > :mass'}, [clause('lt', 'mass', '5')]]
+  ]) {
+    let err;
+    try {
+      makeKeyedAdapter().applyFilter(structuredClone(params), clauses);
+    } catch (e) {
+      err = e;
+    }
+    t.equal(err?.code, 'BadFilterCombination', JSON.stringify(clauses));
+  }
+});
+
+test("applyFilter: a sort-key clause joins the caller's key condition", t => {
+  const p = makeKeyedAdapter().applyFilter(
+    {...onIndex, KeyConditionExpression: '#k = :mass', ExpressionAttributeNames: {'#k': 'kind'}, ExpressionAttributeValues: {':mass': 'planet'}},
+    [clause('ge', 'mass', '2'), clause('beg', 'name', 'm')]
+  );
+  t.equal(resolved(p, 'KeyConditionExpression'), '(kind = "planet") AND (mass >= 2)');
+  t.equal(resolved(p, 'FilterExpression'), 'begins_with(name, "m")', "the base table's key is an ordinary attribute of the index");
+});
+
+test('applyFilter: without a partition key every clause filters a Scan', t => {
+  const p = makeKeyedAdapter().applyFilter({...onIndex}, [
+    clause('gt', 'mass', '1'),
+    clause('lt', 'mass', '5'),
+    clause('ne', 'mass', '3'),
+    clause('in', 'kind', ['planet', 'moon'])
   ]);
-  t.ok(p.KeyConditionExpression, 'first pk clause promoted');
-  t.ok(p.FilterExpression, 'duplicate pk clause falls to FE');
-  t.deepEqual(p.filterFallbacks, [{field: 'state', op: 'eq'}], 'fallback surfaced on params');
+  t.equal(p.KeyConditionExpression, undefined);
+  t.equal(resolved(p, 'FilterExpression'), 'mass > 1 AND mass < 5 AND mass <> 3 AND kind IN ("planet", "moon")');
+  t.deepEqual(
+    p.filterFallbacks,
+    [
+      {field: 'mass', op: 'gt'},
+      {field: 'mass', op: 'lt'}
+    ],
+    'the clauses that a partition key would have put in the key condition'
+  );
+  t.notOk(Object.keys(p).includes('filterFallbacks'), 'diagnostic is non-enumerable');
 });
 
 test('applyFilter: btw requires exactly 2 values', t => {

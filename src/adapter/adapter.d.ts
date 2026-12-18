@@ -711,24 +711,27 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
   /**
    * Compile parsed `<op>-<field>=<value>` clauses into `params`.
    * Validates against `filterable`, coerces values to declared types,
-   * auto-promotes index-compatible clauses to `KeyConditionExpression`;
+   * auto-promotes key clauses to `KeyConditionExpression` in a Query; the
    * rest land in `FilterExpression`. Mutates and returns `params`.
    *
    * Clause shape is polymorphic by op: no-value ops (`ex`, `nx`) omit
    * `value`; multi-value ops (`in`, `btw`) carry `value` as array;
    * single-value ops carry `value` as scalar.
    *
-   * At most one clause per key component is promoted — DynamoDB rejects
-   * over-specified key conditions. Clauses that targeted a pk/sk slot
-   * already taken fall through to `FilterExpression`; when that happens the
-   * returned `params` carries a non-enumerable `filterFallbacks` array of
-   * `{field, op}` (invisible to serialization and `cloneParams` — a
+   * The request is a Query when a clause is an `eq` on the partition key of the
+   * target, or `params` has a `KeyConditionExpression`. DynamoDB then takes one
+   * condition on each key attribute and no filter on it: `ge` with `le` on the
+   * sort key merge into `BETWEEN`, and another combination throws. Otherwise the
+   * request is a Scan, and every clause filters. The returned `params` then
+   * carries a non-enumerable `filterFallbacks` array with the `{field, op}` of
+   * each sort-key clause (invisible to serialization and `cloneParams` — a
    * build-time diagnostic, not wire state).
    *
    * @throws BadFilterField when a clause names a field not in `filterable`.
    * @throws BadFilterOp when the op isn't allowlisted for that field.
    * @throws `Error` named `ValidationError` with `code: 'BadFilterValue'` when a value doesn't
-   *   fit the op or the field's type.
+   *   fit the op or the field's type, and `code: 'BadFilterCombination'` when a Query can't take
+   *   the clauses on a key attribute.
    */
   applyFilter(
     params: Record<string, unknown>,

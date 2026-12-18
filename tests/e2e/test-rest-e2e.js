@@ -42,7 +42,8 @@ beforeAll(async () => {
     table: ctx.tableName,
     keyFields: ['name'],
     searchable: {name: 1, climate: 1, terrain: 1},
-    filterable: {climate: ['eq']},
+    filterable: {climate: ['eq'], name: ['ge', 'le', 'gt', 'lt']},
+    indices: {'-t-name-index': {type: 'gsi', pk: '-t', sk: 'name'}},
     hooks: {
       prepare(item, isPatch) {
         const out = {};
@@ -138,6 +139,24 @@ test('REST: GET / desc sort + search', t =>
     // 'tooine' matches Tatooine and Dantooine; descending by name
     t.equal(body.data[0].name, 'Tatooine');
     t.equal(body.data[1].name, 'Dantooine');
+  }));
+
+test('REST: GET / with range filters on the sort key', t =>
+  run(t, async base => {
+    const inRange = planets
+      .map(({name}) => name)
+      .filter(name => name >= 'C' && name <= 'Eriadu')
+      .sort();
+    const res = await fetch(`${base}/?ge-name=C&le-name=Eriadu&limit=100`);
+    t.equal(res.status, 200);
+    t.ok(inRange.length > 1);
+    t.deepEqual(
+      (await json(res)).data.map(({name}) => name),
+      inRange
+    );
+    const refused = await fetch(`${base}/?gt-name=C&lt-name=Eriadu`);
+    t.equal(refused.status, 422);
+    t.equal((await json(refused)).code, 'BadFilterCombination');
   }));
 
 test('REST: GET / paging links present', t =>

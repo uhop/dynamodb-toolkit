@@ -86,6 +86,20 @@ const deepEqual = (a, b) => {
 const ALL_FILTER_OPS = new Set(['eq', 'ne', 'lt', 'le', 'gt', 'ge', 'in', 'btw', 'beg', 'ct', 'ex', 'nx']);
 const FILTER_OP_COMPARISON = {eq: '=', ne: '<>', lt: '<', le: '<=', gt: '>', ge: '>='};
 const FILTER_OP_NO_VALUE = new Set(['ex', 'nx']);
+const PARTITION_KEY_OPS = new Set(['eq']);
+const SORT_KEY_OPS = new Set(['eq', 'beg', 'btw', 'lt', 'le', 'gt', 'ge']);
+
+// The attributes that a key condition names, its `#` aliases resolved.
+const attributesIn = (expression, names) =>
+  new Set((expression?.match(/[:#]?\w+/g) || []).filter(token => token[0] !== ':').map(token => names?.[token] ?? token));
+
+// DynamoDB takes one condition on a sort key, so an inclusive range is one clause.
+const mergeRange = clauses => {
+  if (clauses.length !== 2) return clauses;
+  const from = clauses.find(({op}) => op === 'ge');
+  const to = clauses.find(({op}) => op === 'le');
+  return from && to ? [{field: from.field, op: 'btw', value: [from.value, to.value]}] : clauses;
+};
 
 // Normalize an index-key entry (GSI/LSI pk or sk) — accepts a bare string or
 // a `{name, type?}` descriptor. Width is not applicable to index keys (no
@@ -989,6 +1003,18 @@ export class Adapter {
     return value;
   }
 
+  // The clause on a key attribute as a list of one or none. More than one, an
+  // op that a key condition lacks, or an attribute already taken can't be sent.
+  _keyClause(clauses, ops, taken) {
+    if (!clauses.length) return clauses;
+    const [{field, op}] = clauses;
+    if (clauses.length === 1 && ops.has(op) && !taken.has(field)) return clauses;
+    throw validationError(
+      'BadFilterCombination',
+      `filters on the key attribute '${field}' can't be combined: a Query takes one condition on it (${[...ops].join(', ')}, or ge with le on a sort key)`
+    );
+  }
+
   applyFilter(params, clauses) {
     if (!clauses || clauses.length === 0) return params;
     // Validate allowlist first — fail fast on the whole request.
@@ -1010,32 +1036,26 @@ export class Adapter {
       skName = this.structuralKey ? this.structuralKey.name : undefined;
     }
 
+    // A Query takes one condition for each key attribute, and no filter on one.
+    // A Scan filters by any attribute.
+    const onPk = clauses.filter(({field}) => field === pkName);
+    const onSk = clauses.filter(({field}) => field === skName);
+    const isQuery = Boolean(params.KeyConditionExpression) || onPk.some(({op}) => op === 'eq');
+    let keyed = [];
+    let rest = clauses;
+    if (isQuery) {
+      const taken = attributesIn(params.KeyConditionExpression, params.ExpressionAttributeNames);
+      keyed = [...this._keyClause(onPk, PARTITION_KEY_OPS, taken), ...this._keyClause(mergeRange(onSk), SORT_KEY_OPS, taken)];
+      rest = clauses.filter(({field}) => field !== pkName && field !== skName);
+    }
+
     const alloc = makeAllocator(params, '#ff', ':ffv');
 
     const kcParts = [];
     const feParts = [];
 
-    // At most one KeyCondition per key component — DynamoDB rejects `#sk = a
-    // AND begins_with(#sk, b)` as an over-specified sort-key condition.
-    // Track per-component so a `?eq-pk=x&eq-pk=y` (nonsense) or multi-clause
-    // sort-key request doesn't emit illegal KCE; the losers fall back to FE
-    // where both comparisons apply post-fetch.
-    let pkPromoted = false;
-    let skPromoted = false;
-    const fallbacks = [];
-    for (const c of clauses) {
-      const pkEligible = Boolean(pkName) && c.op === 'eq' && c.field === pkName;
-      const skEligible =
-        Boolean(skName) &&
-        c.field === skName &&
-        (c.op === 'eq' || c.op === 'beg' || c.op === 'btw' || c.op === 'lt' || c.op === 'le' || c.op === 'gt' || c.op === 'ge');
-      const pkMatch = pkEligible && !pkPromoted;
-      const skMatch = skEligible && !skPromoted;
-      const canPromote = pkMatch || skMatch;
-      if (pkMatch) pkPromoted = true;
-      if (skMatch) skPromoted = true;
-      if (!canPromote && (pkEligible || skEligible)) fallbacks.push({field: c.field, op: c.op});
-      const target = canPromote ? kcParts : feParts;
+    for (const c of [...keyed, ...rest]) {
+      const target = keyed.includes(c) ? kcParts : feParts;
       const nameAlias = alloc.name(c.field);
 
       if (FILTER_OP_NO_VALUE.has(c.op)) {
@@ -1083,6 +1103,7 @@ export class Adapter {
     }
     alloc.commit();
     // Diagnostic only — non-enumerable so it never reaches the wire or survives cloneParams.
+    const fallbacks = isQuery ? [] : onSk.filter(({op}) => SORT_KEY_OPS.has(op)).map(({field, op}) => ({field, op}));
     if (fallbacks.length) Object.defineProperty(params, 'filterFallbacks', {value: fallbacks, configurable: true});
     return params;
   }
