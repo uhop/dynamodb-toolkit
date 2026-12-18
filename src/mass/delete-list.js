@@ -1,3 +1,4 @@
+// @ts-self-types="./delete-list.d.ts"
 // Delete items matching a query/scan, extracting keys with keyFn.
 
 import {applyBatch} from '../batch/apply-batch.js';
@@ -10,8 +11,9 @@ export const deleteList = async (client, params, keyFn = identity, retry) => {
     processed = 0;
   while (p) {
     p = await readList(client, p, async data => {
-      if (data.Items?.length) {
-        const keys = data.Items.map(keyFn).filter(identity);
+      const items = /** @type {Record<string, unknown>[]} */ (data.Items || []);
+      if (items.length) {
+        const keys = items.map(keyFn).filter(identity);
         processed += await applyBatch(
           client,
           keys.map(key => ({action: 'delete', params: {TableName: params.TableName, Key: key}})),

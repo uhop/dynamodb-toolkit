@@ -1,3 +1,4 @@
+// @ts-self-types="./engine.d.ts"
 // Neutral-result REST engine shared by the node:http handler and the framework
 // adapters ("ports").
 // Handlers return {type: 'json' | 'text' | 'empty' | 'error', status, body?,
@@ -45,13 +46,6 @@ const ndjson = result => {
 
 const overlayOf = body => (body && typeof body === 'object' && !Array.isArray(body) ? body : {});
 
-// ctx contract (built per request by the port):
-//   method, path        — effective HTTP method + adapter-relative pathname
-//   query               — flat Record<string, string>
-//   getBody()           — reads + parses the JSON body (port's reader, port's cap)
-//   urlBuilder          — ({offset, limit}) => string, for pagination links
-//   extra               — merged into the exampleFromContext bag
-//                         ({framework, req | ctx | request | event + context})
 export const createEngine = (adapter, options = {}) => {
   const policy = mergePolicy(options.policy);
   const keyFromPath = options.keyFromPath || ((rawKey, adp) => ({[adp.keyFields[0].name]: rawKey}));

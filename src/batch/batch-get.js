@@ -1,3 +1,4 @@
+// @ts-self-types="./batch-get.d.ts"
 // Internal: BatchGetItem with UnprocessedKeys retry + exponential backoff.
 // Retries are capped — persistent throttling throws instead of hanging forever.
 

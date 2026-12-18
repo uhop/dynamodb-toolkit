@@ -1,3 +1,4 @@
+// @ts-self-types="./get-total.d.ts"
 // Count total items matching params via Select: COUNT pagination.
 
 import {sendQueryOrScan} from './send-query-or-scan.js';

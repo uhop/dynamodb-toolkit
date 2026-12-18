@@ -1,3 +1,4 @@
+// @ts-self-types="./read-list.d.ts"
 // Read a single page from a query or scan, call a callback, return next params or null.
 
 import {cleanParams} from '../expressions/clean-params.js';

@@ -54,7 +54,7 @@ export const runPaged = async (client, params, options, onPage) => {
 
     const total = result.processed + result.skipped + result.failed.length + result.conflicts.length;
     if (total >= budget) {
-      result.cursor = encodeCursor({LastEvaluatedKey: nextParams.ExclusiveStartKey});
+      result.cursor = encodeCursor({LastEvaluatedKey: /** @type {Record<string, unknown>} */ (nextParams.ExclusiveStartKey)});
       return result;
     }
     p = nextParams;

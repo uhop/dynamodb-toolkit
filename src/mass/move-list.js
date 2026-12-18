@@ -1,3 +1,4 @@
+// @ts-self-types="./move-list.d.ts"
 // Move items: copy with mapFn then delete originals. Uses BatchWriteItem for both put + delete.
 
 import {applyBatch} from '../batch/apply-batch.js';
@@ -15,7 +16,7 @@ export const moveList = async (client, params, mapFn = identity, keyFn = identit
     processed = 0;
   while (p) {
     p = await readList(client, p, async data => {
-      const items = data.Items || [];
+      const items = /** @type {Record<string, unknown>[]} */ (data.Items || []);
       for (let offset = 0; offset < items.length; offset += MOVE_CHUNK) {
         const slice = items.slice(offset, offset + MOVE_CHUNK);
         // Pair put + delete per item so a falsy mapFn or keyFn drops BOTH legs —

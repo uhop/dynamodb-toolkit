@@ -1,3 +1,4 @@
+// @ts-self-types="./copy-list.d.ts"
 // Copy items matching a query/scan, applying mapFn to each.
 
 import {readList} from './read-list.js';
@@ -11,9 +12,8 @@ export const copyList = async (client, params, mapFn = identity, retry) => {
     processed = 0;
   while (p) {
     p = await readList(client, p, async data => {
-      if (data.Items?.length) {
-        processed += await writeItems(client, tableName, data.Items, mapFn, retry);
-      }
+      const items = /** @type {Record<string, unknown>[]} */ (data.Items || []);
+      if (items.length) processed += await writeItems(client, tableName, items, mapFn, retry);
     });
   }
   return processed;

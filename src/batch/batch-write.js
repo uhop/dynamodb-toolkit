@@ -1,3 +1,4 @@
+// @ts-self-types="./batch-write.d.ts"
 // Internal: BatchWriteItem with UnprocessedItems retry + exponential backoff.
 // Retries are capped — persistent throttling throws instead of hanging forever.
 
