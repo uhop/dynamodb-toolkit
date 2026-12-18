@@ -58,6 +58,13 @@ const coerceQuery = (event, kind) => {
   return out;
 };
 
+// v1 and ALB events keep the client's casing, and ALB's multi-value mode has
+// `multiValueHeaders` alone.
+const headerOf = (event, name) => {
+  const entry = Object.entries(event.headers || event.multiValueHeaders || {}).find(([key]) => key.toLowerCase() === name);
+  return Array.isArray(entry?.[1]) ? entry[1].join(', ') : entry?.[1];
+};
+
 // Serialize the event's query back into a `?…` string — used to reconstruct
 // pagination URLs. Preserves multi-value entries on v1 / ALB.
 const serializeQuery = (event, kind) => {
@@ -143,6 +150,7 @@ export const createLambdaAdapter = (adapter, options = {}) => {
       method: readMethod(event, kind),
       path: adapterPath,
       query: coerceQuery(event, kind),
+      header: name => headerOf(event, name),
       getBody: () => readJsonBody(event.body, event.isBase64Encoded, maxBodyBytes),
       urlBuilder: urlBuilderFor(event, kind),
       extra: {framework: 'lambda', event, context}

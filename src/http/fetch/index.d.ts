@@ -140,6 +140,10 @@ export interface FetchAdapterOptions<TItem extends Record<string, unknown> = Rec
  * - `OPTIONS` on a known shape → `204` with the same `Allow`. CORS headers are
  *   the app's to add.
  * - No item under the key → `404` with `code: 'NotFound'`.
+ * - With `versionField` declared, `GET /:key` sends the version as the `ETag`:
+ *   `If-None-Match` on it answers `304`, and `If-Match` on `PUT`, `PATCH`, or
+ *   `DELETE /:key` answers `412` when the item changed or is gone. With or
+ *   without it, `PUT /:key` with `If-None-Match: *` only creates.
  * - Thrown errors map through `policy.errorBody` + `mapErrorStatus` into a
  *   JSON body plus the matching status code.
  *

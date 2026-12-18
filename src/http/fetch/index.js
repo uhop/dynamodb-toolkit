@@ -71,6 +71,7 @@ export const createFetchAdapter = (adapter, options = {}) => {
       method: request.method,
       path: adapterPath,
       query: coerceSearchParams(url.searchParams),
+      header: name => request.headers.get(name),
       getBody: () => readJsonBody(request, maxBodyBytes),
       urlBuilder: urlBuilderFor(request),
       extra: {framework: 'fetch', request}

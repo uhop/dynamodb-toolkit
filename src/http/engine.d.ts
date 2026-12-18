@@ -9,6 +9,8 @@ export interface EngineContext {
   path: string;
   /** Flat query map. */
   query: Record<string, string>;
+  /** Reads a request header by its lower-case name. */
+  header: (name: string) => string | null | undefined;
   /** Reads and parses the JSON body, with the port's reader and size cap. Returns the body or a promise of it. */
   getBody: () => unknown;
   /** Builds a pagination link from the request's URL. */

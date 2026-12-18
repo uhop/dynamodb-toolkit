@@ -409,3 +409,40 @@ test('REST: 405 on unsupported method', t =>
     const res = await fetch(`${base}/`, {method: 'PATCH'});
     t.equal(res.status, 405);
   }));
+
+test('e2e REST: conditional requests over versionField', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name'], technicalPrefix: '_', versionField: '_v'});
+  await withServer(createHandler(adapter), async base => {
+    const call = (method, headers, body) =>
+      fetch(base + '/vulcan', {method, headers: {...headers, ...(body && {'content-type': 'application/json'})}, ...(body && {body: JSON.stringify(body)})});
+    const statusOf = async (...args) => {
+      const res = await call(...args);
+      await res.text();
+      return res.status;
+    };
+    const tagOf = async () => {
+      const res = await call('GET');
+      await res.text();
+      return res.headers.get('etag');
+    };
+
+    t.equal(await statusOf('PUT', {'if-match': '*'}, {mass: 1}), 412, 'nothing to replace');
+    t.equal(await statusOf('PUT', {'if-none-match': '*'}, {mass: 1}), 204, 'created');
+    t.equal(await statusOf('PUT', {'if-none-match': '*'}, {mass: 1}), 412, 'created once');
+    t.equal(await tagOf(), '"1"');
+    t.equal(await statusOf('GET', {'if-none-match': '"1"'}), 304);
+
+    t.equal(await statusOf('PUT', {'if-match': '"1"'}, {mass: 2}), 204);
+    t.equal(await tagOf(), '"2"');
+    t.equal(await statusOf('PATCH', {'if-match': '"1"'}, {mass: 9}), 412, 'a stale patch');
+    t.equal(await statusOf('PATCH', {'if-match': '"2"'}, {mass: 3}), 204);
+    t.equal(await tagOf(), '"3"');
+
+    t.equal(await statusOf('DELETE', {'if-match': '"2"'}), 412, 'a stale delete');
+    t.equal(await statusOf('DELETE', {'if-match': '"3"'}), 204);
+    t.equal(await statusOf('PATCH', {'if-match': '"3"'}, {mass: 4}), 412, 'a patch of a deleted item');
+    t.equal(await statusOf('PUT', {'if-match': '"3"'}, {mass: 4}), 412, 'a replacement of a deleted item');
+    t.equal(await statusOf('GET'), 404, 'neither brought it back');
+  });
+});

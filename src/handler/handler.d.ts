@@ -83,6 +83,11 @@ export interface HandlerOptions {
  * unsupported method answers `405` with the same header. An unknown path is a
  * `405` that allows nothing.
  *
+ * With `versionField` declared, `GET /:key` sends the version as the `ETag`:
+ * `If-None-Match` on it answers `304`, and `If-Match` on `PUT`, `PATCH`, or
+ * `DELETE /:key` answers `412` when the item changed or is gone. With or without
+ * it, `PUT /:key` with `If-None-Match: *` only creates.
+ *
  * @param adapter Target Adapter.
  * @param options Policy, sortable indices, key/example extractors.
  * @returns A `(req, res) => Promise<void>` ready to plug into `http.createServer`

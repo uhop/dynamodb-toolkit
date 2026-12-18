@@ -56,6 +56,7 @@ export const createKoaAdapter = (adapter, options = {}) => {
       method: kctx.method,
       path: kctx.path,
       query: coerceStringQuery(kctx.query),
+      header: name => kctx.headers[name],
       getBody: () => getBody(kctx, maxBodyBytes),
       urlBuilder: urlBuilderFor(kctx),
       extra: {framework: 'koa', ctx: kctx}

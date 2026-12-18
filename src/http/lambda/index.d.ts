@@ -160,6 +160,10 @@ export interface LambdaAdapterOptions<TItem extends Record<string, unknown> = Re
  * - `OPTIONS` on a known shape → `204` with the same `Allow`. CORS headers are
  *   the app's to add.
  * - No item under the key → `404` with `code: 'NotFound'`.
+ * - With `versionField` declared, `GET /:key` sends the version as the `ETag`:
+ *   `If-None-Match` on it answers `304`, and `If-Match` on `PUT`, `PATCH`, or
+ *   `DELETE /:key` answers `412` when the item changed or is gone. With or
+ *   without it, `PUT /:key` with `If-None-Match: *` only creates.
  * - `HEAD /:key` auto-promotes to `GET /:key` via the parent toolkit's
  *   `matchRoute`; body is serialized normally (Lambda's trigger strips it for HEAD).
  * - Write routes (POST /, PUT /:key, PATCH /:key) require a JSON object body;

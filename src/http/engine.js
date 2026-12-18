@@ -28,7 +28,7 @@ import {buildMassOptions} from '../rest-core/builders/build-mass-options.js';
 import {expandFields} from '../rest-core/builders/expand-fields.js';
 import {matchRoute} from '../handler/match-route.js';
 
-const json = (status, body) => ({type: 'json', status, body});
+const json = (status, body, headers = undefined) => ({type: 'json', status, body, headers});
 const empty = (status = 204, headers = undefined) => ({type: 'empty', status, headers});
 
 const allowOf = handlers =>
@@ -36,6 +36,16 @@ const allowOf = handlers =>
     .flatMap(method => (method === 'GET' ? ['GET', 'HEAD'] : method))
     .concat('OPTIONS')
     .join(', ');
+
+// If-None-Match compares weakly (RFC 9110, 13.1.2).
+const matchesTag = (header, etag) => header === '*' || header.split(',').some(tag => tag.trim().replace(/^W\//, '') === etag);
+
+// In a transaction that `checkConsistency` made, the write itself is the last action.
+const isWriteRefused = err =>
+  err?.name === 'ConditionalCheckFailedException' ||
+  (err?.name === 'TransactionCanceledException' && err.CancellationReasons?.at(-1)?.Code === 'ConditionalCheckFailed');
+
+const preconditionFailed = (message, cause = undefined) => Object.assign(new Error(message, {cause}), {status: 412, code: 'PreconditionFailed'});
 
 // JSONL rendering: one item per line, no envelope. Page metadata that has no
 // line to live on rides response headers (x-cursor).
@@ -56,6 +66,7 @@ export const createEngine = (adapter, options = {}) => {
   const policy = mergePolicy(options.policy);
   const keyFromPath = options.keyFromPath || ((rawKey, adp) => ({[adp.keyFields[0].name]: rawKey}));
   const exampleFromContext = options.exampleFromContext || (() => ({}));
+  const {versionField} = adapter;
 
   const error = err => ({
     type: 'error',
@@ -231,32 +242,68 @@ export const createEngine = (adapter, options = {}) => {
 
   // --- item-level handlers ---
 
+  // The write options that hold a write to its If-Match, or null without one.
+  // `exists` is explicit: the adapter's own version condition lets an absent item pass.
+  const ifMatchOf = ctx => {
+    const header = versionField && ctx.header('if-match');
+    if (!header) return null;
+    const conditions = [{path: adapter.keyFields[0].name, op: 'exists'}];
+    if (header === '*') return {conditions};
+    const tag = /^"(\d+)"$/.exec(header);
+    if (!tag) throw preconditionFailed("'If-Match' takes '*' or one ETag that this API sent");
+    return {conditions, expectedVersion: Number(tag[1])};
+  };
+
+  const finishWrite = async (write, isConditional) => {
+    try {
+      await write;
+    } catch (err) {
+      throw isConditional && isWriteRefused(err) ? preconditionFailed('The item does not meet the precondition', err) : err;
+    }
+    return empty();
+  };
+
   const handleItemGet = async (ctx, key) => {
     const fields = parseFields(ctx.query.fields);
     const consistent = parseFlag(ctx.query.consistent);
-    const item = await adapter.getByKey(key, fields, {consistent});
+    const addVersion = !!versionField && !!fields && !fields.includes(versionField);
+    const item = await adapter.getByKey(key, addVersion ? [...fields, versionField] : fields, {consistent});
     if (item === undefined) return miss();
-    return json(200, item);
+
+    const version = versionField ? item[versionField] : undefined;
+    if (version === undefined) return json(200, item);
+    if (addVersion) delete item[versionField];
+
+    const etag = `"${version}"`;
+    const known = ctx.header('if-none-match');
+    return known && matchesTag(known, etag) ? empty(304, {etag}) : json(200, item, {etag});
   };
 
   const handleItemPut = async (ctx, key) => {
     const body = /** @type {Record<string, unknown>} */ (validateWriteBody(await ctx.getBody()));
-    const force = parseFlag(ctx.query.force);
     const merged = {...body, ...key};
-    await adapter.put(merged, {force});
-    return empty();
+    const ifMatch = ifMatchOf(ctx);
+    const createOnly = ctx.header('if-none-match') === '*';
+    if (createOnly && ifMatch) throw preconditionFailed("'If-Match' and 'If-None-Match: *' can't both hold");
+    if (createOnly) return finishWrite(adapter.post(merged), true);
+    if (ifMatch) {
+      const {conditions, expectedVersion} = ifMatch;
+      if (expectedVersion !== undefined) merged[versionField] = expectedVersion;
+      return finishWrite(adapter.put(merged, {conditions}), true);
+    }
+    return finishWrite(adapter.put(merged, {force: parseFlag(ctx.query.force)}), false);
   };
 
   const handleItemPatch = async (ctx, key) => {
     const body = /** @type {Record<string, unknown>} */ (validateWriteBody(await ctx.getBody()));
     const {patch, options: patchOptions} = parsePatch(body, {metaPrefix: policy.metaPrefix});
-    await adapter.patch(key, patch, patchOptions);
-    return empty();
+    const ifMatch = ifMatchOf(ctx);
+    return finishWrite(adapter.patch(key, patch, {...patchOptions, ...ifMatch}), !!ifMatch);
   };
 
-  const handleItemDelete = async (_ctx, key) => {
-    await adapter.delete(key);
-    return empty();
+  const handleItemDelete = async (ctx, key) => {
+    const ifMatch = ifMatchOf(ctx);
+    return finishWrite(adapter.delete(key, ifMatch), !!ifMatch);
   };
 
   const handleItemClone = async (ctx, key) => {

@@ -66,6 +66,7 @@ export const createHandler = (adapter, options = {}) => {
         method: req.method,
         path: url.pathname,
         query: Object.fromEntries(url.searchParams),
+        header: name => req.headers?.[name],
         getBody: () => readJsonBody(req, maxBodyBytes),
         urlBuilder: urlBuilderFor(url)
       });

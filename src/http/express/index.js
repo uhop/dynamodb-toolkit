@@ -64,6 +64,7 @@ export const createExpressAdapter = (adapter, options = {}) => {
       method: req.method,
       path: req.path,
       query: coerceStringQuery(req.query),
+      header: name => req.headers[name],
       getBody: () => getBody(req, maxBodyBytes),
       urlBuilder: urlBuilderFor(req),
       extra: {framework: 'express', req}
