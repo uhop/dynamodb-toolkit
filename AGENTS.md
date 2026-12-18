@@ -2,7 +2,7 @@
 
 > `dynamodb-toolkit` is a zero-runtime-dependency, ESM-only micro-library for AWS DynamoDB. v3 builds on the AWS JS SDK v3 (`@aws-sdk/client-dynamodb` + `@aws-sdk/lib-dynamodb`). It ships an `Adapter` class with a **declarative schema** (composite `keyFields` + `structuralKey`, `indices`, `typeLabels`/`typeDiscriminator`/`typeField`, `technicalPrefix`, `filterable`, `searchable`, `versionField`, `createdAtField`, `relationships`, `descriptorKey`), expression builders, batch + transaction helpers with cancellation-reason introspection, resumable mass operations with cascade primitives, optimistic concurrency + scope-freeze, symmetric marshallers, a framework-agnostic REST core, a `node:http` handler, framework adapters (Express / Koa / Fetch / AWS Lambda) as subpath exports, and table-provisioning helpers + CLI.
 
-For published API docs see the [wiki](https://github.com/uhop/dynamodb-toolkit/wiki). For the v3 design rationale and rejected alternatives see `dev-docs/v3-design.md` (and `dev-docs/hierarchical-use-case.md` + `dev-docs/plan-3.7.0.md` for the 3.2→3.7 design-cleanup round).
+For published API docs see the [wiki](https://github.com/uhop/dynamodb-toolkit/wiki). The design documents of v3 through 3.7, with the rationale and the rejected alternatives, left the repository once they were built: read them [at commit `7e72ccf`](https://github.com/uhop/dynamodb-toolkit/tree/7e72ccf5bb2f0545e6bb33dacbd8218e6a33d4de/dev-docs). They are history, and the code and the wiki are current.
 
 ## Setup
 
@@ -94,12 +94,10 @@ dynamodb-toolkit/
 │   └── fixtures/                    # planets, table-schema
 ├── examples/
 │   └── car-rental/                  # Runnable hierarchical-use-case walkthrough (`.js` + `.ts` mirror)
-├── dev-docs/                        # v3 survey, design docs, hierarchical-use-case, plan-3.7.0,
-│                                    #   ergonomics-review, car-rental-feedback
 └── wiki/                            # Published wiki — git submodule
 ```
 
-The published tarball ships **`src/`, `bin/`, `README.md`, `LICENSE`, `llms.txt`, `llms-full.txt`, `package.json`**. Tests, AI rule files, dev-docs, examples, and wiki stay out (verify with `npm pack --dry-run`).
+The published tarball ships **`src/`, `bin/`, `README.md`, `LICENSE`, `llms.txt`, `llms-full.txt`, `package.json`**. Tests, AI rule files, examples, and wiki stay out (verify with `npm pack --dry-run`).
 
 ## Code style
 
@@ -215,9 +213,7 @@ Pass via the constructor `options.hooks` or override the corresponding methods o
 
 ## When reading the codebase
 
-- `dev-docs/v3-design.md` / `v3-survey.md` / `v3-plan.md` — original v3 design rationale + v2 → v3 capability map.
-- `dev-docs/hierarchical-use-case.md` + `dev-docs/hierarchical-implementation-plan.md` — the 3.2→3.6 declarative-schema design round (structural key, cascade, OC, provisioning).
-- `dev-docs/plan-3.7.0.md` + `dev-docs/car-rental-feedback.md` + `dev-docs/ergonomics-review-3.6.0.md` — the 3.7.0 ergonomics/design-cleanup round (filter URL grammar, `planTable`/`ensureTable` split, `buildKey` simplification, `typeField` auto-populate).
+- [Design documents at `7e72ccf`](https://github.com/uhop/dynamodb-toolkit/tree/7e72ccf5bb2f0545e6bb33dacbd8218e6a33d4de/dev-docs) (history) — `v3-design` / `v3-survey` / `v3-plan` for the v3 rewrite, `hierarchical-use-case` / `hierarchical-implementation-plan` for the 3.2→3.6 declarative schema, and `plan-3.7.0` / `car-rental-feedback` / `ergonomics-review-3.6.0` for the 3.7.0 cleanup.
 - `src/adapter/adapter.js` — composition root. Read before touching CRUD, mass ops, built-in prepare/revive, or transaction-upgrade flows.
 - `src/adapter/transaction-upgrade.js` — `dispatchWrite` single-Command vs `TransactWriteItems` auto-upgrade.
 - `src/http/engine.js` — the route pack behind every port. `src/handler/handler.js` — the `node:http` port. `src/handler/match-route.js` — route matching with HEAD→GET auto-promote.

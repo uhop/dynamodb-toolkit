@@ -15,7 +15,6 @@ export {cursorList} from './cursor-list.js';
 // Deprecated aliases — removed in a future minor (3.3.0 or 4.0.0).
 // Prior names conflated "List" (DB-produced) with "ByKeys" (caller-supplied);
 // the rename aligns with the bulk-individual vs list-operation classification.
-// See dev-docs/hierarchical-implementation-plan.md §Phase 3.2.0.
 
 import {readByKeys} from './read-by-keys.js';
 import {deleteByKeys} from './delete-list.js';

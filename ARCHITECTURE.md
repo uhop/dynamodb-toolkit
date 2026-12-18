@@ -100,4 +100,4 @@ examples/car-rental/    # Hierarchical-use-case walkthrough (.js + .ts mirror)
 wiki/                   # Published wiki — git submodule
 ```
 
-The published tarball ships `src/`, `bin/`, `README.md`, `LICENSE`, `llms.txt`, `llms-full.txt`, `package.json`. Tests, AI-rule files, dev-docs, examples, and the wiki stay out (verify via `npm pack --dry-run`).
+The published tarball ships `src/`, `bin/`, `README.md`, `LICENSE`, `llms.txt`, `llms-full.txt`, `package.json`. Tests, AI-rule files, examples, and the wiki stay out (verify via `npm pack --dry-run`).
