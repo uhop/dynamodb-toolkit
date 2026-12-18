@@ -146,6 +146,20 @@ export const runRestContract = (label, withClient) => {
     });
   });
 
+  test(`${label}: PATCH / — patchListByParams with the parsed patch`, async t => {
+    const adapter = makeMockAdapter();
+    await withClient(adapter, async call => {
+      const res = await call('/?eq-name=earth&max-items=7', {method: 'PATCH', ...JSON_INIT({mass: 5.97, _delete: ['retired']})});
+      t.equal(res.status, 200);
+      t.equal((await res.json()).processed, 4);
+      const {fn, patch, opts} = adapter.calls[1];
+      t.equal(fn, 'patchListByParams');
+      t.deepEqual(patch, {mass: 5.97});
+      t.deepEqual(opts.delete, ['retired']);
+      t.equal(opts.maxItems, 7);
+    });
+  });
+
   test(`${label}: DELETE / — unscoped without confirm is rejected`, async t => {
     const adapter = makeMockAdapter();
     await withClient(adapter, async call => {
@@ -170,12 +184,13 @@ export const runRestContract = (label, withClient) => {
   test(`${label}: mass routes pass filter + search + fields to the adapter`, async t => {
     for (const [path, method] of [
       ['/', 'DELETE'],
+      ['/', 'PATCH'],
       ['/-clone', 'PUT'],
       ['/-move', 'PUT']
     ]) {
       const adapter = makeMockAdapter();
       await withClient(adapter, async call => {
-        await call(path + '?eq-name=earth&search=ear&fields=name', {method, ...(method === 'PUT' && JSON_INIT({}))});
+        await call(path + '?eq-name=earth&search=ear&fields=name', {method, ...(method !== 'DELETE' && JSON_INIT({}))});
         const {opts} = adapter.calls[1];
         t.deepEqual(opts.filter, [{field: 'name', op: 'eq', value: 'earth'}]);
         t.equal(opts.search, 'ear');

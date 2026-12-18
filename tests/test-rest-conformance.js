@@ -24,7 +24,7 @@ const MISSES = [
 ];
 
 const ALLOWED = {
-  '/': 'GET, HEAD, POST, DELETE, OPTIONS',
+  '/': 'GET, HEAD, POST, PATCH, DELETE, OPTIONS',
   '/-by-keys': 'GET, HEAD, DELETE, OPTIONS',
   '/-by-names': 'GET, HEAD, DELETE, OPTIONS',
   '/-load': 'PUT, OPTIONS',

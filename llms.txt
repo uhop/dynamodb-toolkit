@@ -136,14 +136,15 @@ With an `eq` on the partition key (or a `KeyConditionExpression` already in `par
 - `moveByKeys(keys, mapFn, options?)` → `{processed}`; with `versionField`, also `skipped` / `failed` / `conflicts` (moved item by item, checked).
 - `moveListByParams(params, mapFn, options?)` → `MassOpResult` (resumable).
 - `editListByParams(params, mapFn, options?)` → `MassOpResult` (resumable; unchanged items → `skipped`).
+- `patchListByParams(params, patch, {delete?, separator?, arrayOps?, ...}?)` → `MassOpResult` — the `UpdateItem` of `patch`, sent to each row, so `arrayOps` stay atomic. A refused patch throws before any read. A row deleted after the read → `skipped`; with `versionField`, one changed or deleted → `conflicts`. `append` / `add` aren't idempotent: continue a partial run from its `cursor`.
 - `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename (put-then-delete, constructive first).
 - `cloneWithOverwrite(fromExample, toExample, options?)` → `MassOpResult` — delete-then-put at destination (destructive first).
 - `swapPrefix(srcPrefix, dstPrefix)` → mapFn that rewrites the leading keyField prefix. Throws at apply time when an item doesn't match `srcPrefix` (signals a mis-scoped upstream query).
 - `overlayFields(overlay)` → mapFn merging a static object into each item.
 
-The four `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
+The `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
 
-`cloneListByParams` / `moveListByParams` / `editListByParams` write rows back, so through a declared index that doesn't project every attribute (`projection` other than `'all'`, or `indirect: true`) they take the keys from the index and the rows from the base table, one `BatchGetItem` per 100 entries. An entry whose row is gone is skipped. `deleteListByParams` needs the keys alone.
+`cloneListByParams` / `moveListByParams` / `editListByParams` / `patchListByParams` need whole rows, so through a declared index that doesn't project every attribute (`projection` other than `'all'`, or `indirect: true`) they take the keys from the index and the rows from the base table, one `BatchGetItem` per 100 entries. An entry whose row is gone is skipped. `deleteListByParams` needs the keys alone.
 
 Deprecated mass-op aliases (still work via `warnOnce`, removed in a future minor): `putAll`, `deleteAllByParams`, `cloneAllByParams`, `moveAllByParams`, plus `getAll` / `getAllByParams` on reads.
 
@@ -225,6 +226,7 @@ createServer(handler).listen(3000);
 | `PUT` | `/:key?force=true` | `put` (204; 409 without force on missing) |
 | `PATCH` | `/:key` | `patch` (body: `{field, _delete, _separator, _arrayOps}`) |
 | `DELETE` | `/:key` | `delete` (204, idempotent) |
+| `PATCH` | `/?<op>-field=…&search=…` | `patchListByParams` (body as for `PATCH /:key`; mass result body). Unscoped is `400 UnscopedMassPatch` unless `?confirm=true`; no policy turns that off |
 | `DELETE` | `/?<op>-field=…&search=…` | `deleteListByParams` (mass result body). Unscoped delete (no filter/search/example) is `400 UnscopedMassDelete` unless `?confirm=true` (policy `confirmMassDelete: false` disables the guard) |
 | `DELETE` | `/-by-keys?keys=…` | `deleteByKeys` (`{processed}`) |
 | `PUT` | `/-load` | `putItems` (body: array of items; `{processed}`) |
@@ -238,7 +240,7 @@ A miss on an item route is a 404 with `{code: 'NotFound', message}`; a `policy.s
 
 `HEAD /:key` auto-promotes to `GET /:key` (body stripped). Method prefix `-` is configurable via `policy.methodPrefix`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`.
 
-Mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
+Mass routes (`PATCH /`, `DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
 
 ### Query parameters
 
@@ -251,7 +253,7 @@ Mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (sof
 - `?format=jsonl` — NDJSON list output on `GET /` (`json` is the default; anything else → `400 BadFormat`).
 - `?keys=A,B` — key list for the `-by-keys` routes (`names` is the legacy alias).
 - `?max-items=N` / `?resume=<token>` — resumable mass ops on the mass routes.
-- `?confirm=yes|true|1|on` — explicit opt-in for an unscoped `DELETE /`.
+- `?confirm=yes|true|1|on` — explicit opt-in for an unscoped `PATCH /` or `DELETE /`.
 - `?consistent=yes|true|1|on` — strong consistency.
 - `?force=yes|true|1|on` — overwrite on `put`/`clone`/`move`.
 

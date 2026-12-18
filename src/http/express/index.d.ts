@@ -57,7 +57,7 @@ export interface ExpressAdapterOptions<TItem extends Record<string, unknown> = R
   keyFromPath?: (rawKey: string, adapter: Adapter<TItem>) => Record<string, unknown>;
   /**
    * Build the `example` object passed to `Adapter.prepareListInput` from the
-   * current request. Runs on `GET /`, `DELETE /`, and the `PUT /-clone` /
+   * current request. Runs on `GET /`, `PATCH /`, `DELETE /`, and the `PUT /-clone` /
    * `PUT /-move` bulk endpoints — the collection-level routes that invoke
    * the Adapter's list-params machinery.
    *
@@ -89,7 +89,8 @@ export interface ExpressAdapterOptions<TItem extends Record<string, unknown> = R
  * relative to the collection root.
  *
  * Routes (all rooted at the mount point):
- * - `GET/POST/DELETE /` — getList / post / deleteListByParams
+ * - `GET/POST/PATCH/DELETE /` — getList / post / patchListByParams / deleteListByParams.
+ *   A `PATCH` or a `DELETE` with no scope needs `?confirm=true`
  * - `GET /-by-names`, `DELETE /-by-names` — getByKeys / deleteByKeys
  * - `PUT /-load` — bulk putItems
  * - `PUT /-clone`, `PUT /-move` — cloneListByParams / moveListByParams (body is overlay)

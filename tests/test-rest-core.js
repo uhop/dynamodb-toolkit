@@ -488,7 +488,7 @@ test('createHandler: malformed Host header does not crash', async t => {
 
 test('createHandler: 405 error body does not echo url.pathname', async t => {
   const handler = createHandler(makeTestAdapter());
-  const req = makeFakeReq('PATCH', '/'); // PATCH not supported on root
+  const req = makeFakeReq('PUT', '/'); // PUT not supported on root
   const res = makeFakeRes();
   const p = handler(req, res);
   await waitForResponse(res);

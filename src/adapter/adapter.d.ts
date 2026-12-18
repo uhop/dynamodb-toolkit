@@ -497,7 +497,7 @@ export interface MassOptions {
 
 /**
  * Options for the mass list methods (`deleteListByParams` / `cloneListByParams` /
- * `moveListByParams` / `editListByParams`): `filter` and `search` scope the
+ * `moveListByParams` / `editListByParams` / `patchListByParams`): `filter` and `search` scope the
  * operation to the rows that `getListByParams` lists with the same options.
  *
  * A `search` that covers no searchable field, in `searchable` or in `fields`,
@@ -1165,6 +1165,28 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * `ConditionalCheckFailed` on the existence guard.
    */
   editListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassListOptions & EditOptions): Promise<MassOpResult>;
+  /**
+   * Resumable {@link Adapter.patch} of every item in a `Query` / `Scan` scope.
+   * Each item gets the same `UpdateItem`, so `arrayOps` stay atomic, where
+   * {@link Adapter.editListByParams} writes back what `mapFn` made of a row it
+   * read. A patch that `patch` would refuse throws before anything is read.
+   *
+   * An item deleted after the read counts as `skipped`. With `versionField`
+   * declared, an item changed or deleted after the read lands in `conflicts`.
+   *
+   * `arrayOps` such as `append` and `add` aren't idempotent: after a partial run,
+   * continue from its `cursor` instead of starting again.
+   *
+   * @param params Pre-built `Query` / `Scan` input.
+   * @param patch Partial item, the same for every row.
+   * @param options Scope, resume, and patch options.
+   * @returns `MassOpResult` — `processed` counts the items patched.
+   */
+  patchListByParams(
+    params: Record<string, unknown>,
+    patch: Partial<TItem> | Raw<Partial<TItem>>,
+    options?: MassListOptions & Pick<PatchOptions, 'delete' | 'separator' | 'arrayOps'>
+  ): Promise<MassOpResult>;
   /**
    * Subtree rename macro: put every item from the `fromExample` scope
    * to the `toExample` scope, then delete the source. Constructive

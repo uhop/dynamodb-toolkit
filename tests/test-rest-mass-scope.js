@@ -1,4 +1,4 @@
-// The scope of the mass routes (DELETE /, PUT /-move, PUT /-clone), through every
+// The scope of the mass routes (PATCH /, DELETE /, PUT /-move, PUT /-clone), through every
 // HTTP port and the real Adapter: the mock stands in for DynamoDB alone, so the
 // assertions read the requests DynamoDB would get.
 
@@ -19,6 +19,7 @@ const ROWS = [
 const overlay = {headers: {'content-type': 'application/json'}, body: JSON.stringify({seen: true})};
 
 const ROUTES = {
+  'PATCH /': {path: '/', init: {method: 'PATCH', ...overlay}},
   'DELETE /': {path: '/', init: {method: 'DELETE'}},
   'PUT /-move': {path: '/-move', init: {method: 'PUT', ...overlay}},
   'PUT /-clone': {path: '/-clone', init: {method: 'PUT', ...overlay}}
@@ -28,6 +29,10 @@ const makeAdapter = (overrides = {}) => {
   const reads = [];
   const written = new Set();
   const client = makeMockClient(async ({input}) => {
+    if (input.UpdateExpression) {
+      written.add(input.Key.name);
+      return {};
+    }
     if (!input.RequestItems) {
       reads.push(input);
       return {Items: input.FilterExpression ? ROWS.slice(0, 1) : ROWS};
@@ -134,6 +139,20 @@ for (const [port, withPort] of Object.entries(PORTS)) {
       });
     });
   }
+
+  test(`${port}: PATCH / with no scope needs ?confirm=true`, async t => {
+    const {adapter, reads, written} = makeAdapter();
+    const {init} = ROUTES['PATCH /'];
+    await withPort(adapter, {policy: {confirmMassDelete: false}}, async call => {
+      const res = await call('/', init);
+      t.equal(res.status, 400);
+      t.equal((await res.json()).code, 'UnscopedMassPatch');
+      t.equal(reads.length, 0);
+
+      t.equal((await call('/?confirm=true', init)).status, 200);
+      t.deepEqual([...written], ['earth', 'mars', 'venus']);
+    });
+  });
 
   test(`${port}: DELETE /?confirm=true still deletes every row`, async t => {
     const {adapter, reads, written} = makeAdapter();

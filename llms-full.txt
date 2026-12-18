@@ -190,7 +190,7 @@ interface MassOptions {
   retry?: RetryOptions;               // batch-I/O retry override; defaults to adapter.retry
 }
 
-// deleteListByParams / cloneListByParams / moveListByParams / editListByParams
+// deleteListByParams / cloneListByParams / moveListByParams / editListByParams / patchListByParams
 interface MassListOptions extends MassOptions {
   filter?: FilterClause[];            // as in ListOptions; needs the fields in `filterable`
   search?: string;                    // as in ListOptions; needs `searchable`
@@ -199,7 +199,7 @@ interface MassListOptions extends MassOptions {
 }
 ```
 
-The four `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
+The `*ListByParams` mass methods also take `filter` / `search` / `fields` / `caseSensitive`, which scope the op to the rows `getListByParams` lists with the same options. A `search` that covers no searchable field throws (`status: 400`, `code: 'BadSearch'`) instead of running unscoped.
 
 Methods:
 - `putItems(items, options?)` → `{processed}`
@@ -210,6 +210,7 @@ Methods:
 - `moveByKeys(keys, mapFn, options?)` → `{processed}` (sum of put + delete = ~2× item count on success); with `versionField`, moved item by item with `rename`'s checks, returning `{processed, skipped, failed, conflicts}` with `processed` counting items
 - `moveListByParams(params, mapFn, options?)` → `MassOpResult`
 - `editListByParams(params, mapFn, options?)` → `MassOpResult` — per-item read → diff → UpdateItem. Unchanged items → `skipped`; `mapFn` returning falsy → `skipped`; items that vanish mid-scan → `skipped` (via CCF on the existence guard). Key-touching diffs → `failed` (or auto-promote to move with `allowKeyChange`).
+- `patchListByParams(params, patch, {delete?, separator?, arrayOps?, ...}?)` → `MassOpResult` — the `UpdateItem` of `patch`, sent to each row, so `arrayOps` stay atomic. A refused patch throws before any read. A row deleted after the read → `skipped`; with `versionField`, one changed or deleted → `conflicts`. `append` / `add` aren't idempotent: continue a partial run from its `cursor`.
 - `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename, constructive-before-destructive. Put at destination then delete at source. The source scope is every descendant of `fromExample`; for one row, use `move`. Crashes mid-phase leave source intact. A refused put whose destination equals the copy (a resumed run's own) goes on to the delete; any other destination → `failed` (`ConditionalCheckFailed`), source kept. `options.mapFn` composes after the `swapPrefix(fromExample, toExample)` mapping. Non-transactional — caller's job to coordinate reads during the rename window.
 - `cloneWithOverwrite(fromExample, toExample, options?)` → `MassOpResult` — subtree clone, destructive-before-constructive. Delete at destination then put. Source remains intact. Caller asserts destination is disposable.
 
@@ -280,7 +281,7 @@ new Adapter({
 
 `getList` / `getListByParams` / `getPage[ByParams]` also second-hop, via `readByKeys`. Pass `{ignoreIndirection: true}` to skip. `getByKey` / `getByKeys` read primary keys only.
 
-`cloneListByParams` / `moveListByParams` / `editListByParams` write rows back, so through a declared index that doesn't project every attribute (`projection` other than `'all'`, or `indirect: true`) they take the keys from the index and the rows from the base table, one `BatchGetItem` per 100 entries. An entry whose row is gone is skipped. `deleteListByParams` needs the keys alone.
+`cloneListByParams` / `moveListByParams` / `editListByParams` / `patchListByParams` need whole rows, so through a declared index that doesn't project every attribute (`projection` other than `'all'`, or `indirect: true`) they take the keys from the index and the rows from the base table, one `BatchGetItem` per 100 entries. An entry whose row is gone is skipped. `deleteListByParams` needs the keys alone.
 
 Legacy `indirectIndices: {'name-of-gsi': 1}` is still accepted — normalised into `indices['name-of-gsi'] = {type: 'gsi', indirect: true, projection: 'keys-only'}`.
 
@@ -607,6 +608,7 @@ createServer(handler).listen(3000);
 | `GET` | `/?cursor[=token]` | `getPage` + envelope `{data, limit, cursor?}` — bare `?cursor` = first page; no offset/total/links |
 | `GET` | `/?format=jsonl` | NDJSON lines (one item per line, no envelope; `needTotal` forced off). In cursor mode the next-page token rides the `x-cursor` response header |
 | `POST` | `/` | `post` (204) |
+| `PATCH` | `/?<op>-field=…&search=…` | `patchListByParams` (body as for `PATCH /:key`; mass result body). Unscoped is `400 UnscopedMassPatch` unless `?confirm=true`; no policy turns that off |
 | `DELETE` | `/?<op>-f=…&search=…` | `deleteListByParams` (mass result body). Unscoped (no filter/search/example) → `400 UnscopedMassDelete` unless `?confirm=true` or `policy.confirmMassDelete: false` |
 | `GET` | `/-by-keys?keys=…&fields=…` | `getByKeys` (length-preserving; `null` at misses) |
 | `DELETE` | `/-by-keys?keys=…` | `deleteByKeys` (`{processed}`) |
@@ -623,7 +625,7 @@ A miss on an item route is a 404 with `{code: 'NotFound', message}`; a `policy.s
 
 **Conditional requests.** With `versionField` declared, `GET /:key` sends `ETag: "<version>"`, also for a `?fields=` projection, and `If-None-Match` that lists it answers 304. `If-Match: "<version>"` on `PUT`, `PATCH`, or `DELETE /:key` holds the write to that version of an existing item, else `412 PreconditionFailed`; it overrides the body's version and `?force=`. `If-Match: *` asks only that the item exists (a `PUT` still needs the version in its body). It takes one tag, compared strongly, so a list or a `W/` tag is a 412. Without `versionField`, `If-Match` is ignored. `PUT /:key` with `If-None-Match: *` only creates, with or without `versionField`: 412 when the item exists. A version conflict with no precondition stays a 409.
 
-Method prefix `-` is configurable via `policy.methodPrefix`. `keyFromPath` default uses `adapter.keyFields[0].name`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`. The mass routes (`DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` and `?resume=<token>` (parsed by `parseMassOptions`); their response body is `buildMassResult` — `{processed, skipped?, failed?, conflicts?, cursor?}` with optional keys only when non-empty. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
+Method prefix `-` is configurable via `policy.methodPrefix`. `keyFromPath` default uses `adapter.keyFields[0].name`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`. The mass routes (`PATCH /`, `DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` and `?resume=<token>` (parsed by `parseMassOptions`); their response body is `buildMassResult` — `{processed, skipped?, failed?, conflicts?, cursor?}` with optional keys only when non-empty. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
 
 ### 7.2 Query parameters
 
@@ -636,7 +638,7 @@ Method prefix `-` is configurable via `policy.methodPrefix`. `keyFromPath` defau
 - `?format=jsonl` — NDJSON list output on `GET /` (`json` default; anything else → `400 BadFormat`).
 - `?keys=A,B` — key list for the `-by-keys` routes (`names` is the legacy alias).
 - `?max-items=N` / `?resume=<token>` — resumable mass ops.
-- `?confirm=yes|true|1|on` — explicit opt-in for an unscoped `DELETE /`.
+- `?confirm=yes|true|1|on` — explicit opt-in for an unscoped `PATCH /` or `DELETE /`.
 
 Wire casing convention: multi-word query params are kebab-case (`max-items`); envelope keys are camelCase.
 - `?consistent=yes|true|1|on` — strong consistency.

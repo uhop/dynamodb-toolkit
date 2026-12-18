@@ -1195,19 +1195,21 @@ export class Adapter {
     if (reserved !== undefined) throw validationError('ReservedField', `patch: '${reserved}' starts with technicalPrefix '${prefix}' and is adapter-managed`);
   }
 
+  async _preparePatch(patch, options) {
+    const removed = options?.delete;
+    if (patch instanceof Raw) return {payload: {...patch.item}, removed};
+
+    await this._validate(patch, true);
+    const payload = {...this.hooks.prepare(patch, true)};
+    const orphans = this._orphanedMirrors(payload, options);
+    this._checkPatchPaths(options, orphans);
+    if (!orphans.length) return {payload, removed};
+    return {payload, removed: [...new Set([...(removed || []), ...orphans.filter(mirror => !(mirror in payload))])]};
+  }
+
   /** @returns {Promise<{action: 'patch', params: any}>} */
   async makePatch(key, patch, options) {
-    let payload;
-    let removed = options?.delete;
-    if (patch instanceof Raw) {
-      payload = {...patch.item};
-    } else {
-      await this._validate(patch, true);
-      payload = {...this.hooks.prepare(patch, true)};
-      const orphans = this._orphanedMirrors(payload, options);
-      this._checkPatchPaths(options, orphans);
-      if (orphans.length) removed = [...new Set([...(removed || []), ...orphans.filter(mirror => !(mirror in payload))])];
-    }
+    const {payload, removed} = await this._preparePatch(patch, options);
     for (const field of this.keyFields) delete payload[field.name];
     // User is not allowed to set the version field directly — it's
     // toolkit-managed. Strip silently; the ADD clause below handles
@@ -1440,6 +1442,45 @@ export class Adapter {
             continue;
           }
           failed.push({key, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
+        }
+      }
+
+      return {processed, skipped, failed, conflicts};
+    });
+  }
+
+  async patchListByParams(params, patch, options) {
+    // A patch that is refused is refused for every row, so before any read.
+    await this._preparePatch(patch, options);
+    const patchOptions = {delete: options?.delete, separator: options?.separator, arrayOps: options?.arrayOps};
+
+    return this._runPagedRows(params, options, async items => {
+      let processed = 0;
+      let skipped = 0;
+      /** @type {import('../mass/index.js').MassOpFailure[]} */
+      const failed = [];
+      /** @type {import('../mass/index.js').MassOpConflict[]} */
+      const conflicts = [];
+
+      for (const item of items) {
+        const key = this._restrictKey(item);
+        const version = this.versionField ? item[this.versionField] : undefined;
+        try {
+          // `exists` is explicit: the version condition lets an absent item pass.
+          await this.patch(new Raw(key), patch, {
+            ...patchOptions,
+            expectedVersion: version,
+            conditions: [{path: this.keyFields[0].name, op: 'exists'}]
+          });
+          ++processed;
+        } catch (err) {
+          if (!isConditionFailure(err)) {
+            failed.push({key, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
+          } else if (this.versionField) {
+            conflicts.push({key, reason: 'VersionConflict', sdkError: err});
+          } else {
+            ++skipped;
+          }
         }
       }
 

@@ -141,12 +141,34 @@ export const createEngine = (adapter, options = {}) => {
     return empty();
   };
 
+  // A mass write to every row must be explicit.
+  const isUnscoped = (opts, example, query) => !opts.filter && !opts.search && !(example && Object.keys(example).length) && !parseFlag(query.confirm);
+
+  const handlePatchAll = async ctx => {
+    const body = /** @type {Record<string, unknown>} */ (validateWriteBody(await ctx.getBody()));
+    const {patch, options: patchOptions} = parsePatch(body, {metaPrefix: policy.metaPrefix});
+    const opts = listOptionsOf(ctx.query);
+    const {index} = sortOf(ctx.query);
+    const example = makeExample(ctx, body);
+    const massOpts = buildMassOptions(ctx.query, opts);
+    if (isUnscoped(opts, example, ctx.query)) {
+      return error(
+        Object.assign(new Error("Unscoped mass patch requires '?confirm=true' (or a filter / search scope)"), {
+          status: 400,
+          code: 'UnscopedMassPatch'
+        })
+      );
+    }
+    const params = await adapter._buildListParams(opts, false, example, index);
+    const r = await adapter.patchListByParams(params, patch, {...massOpts, ...patchOptions});
+    return json(200, buildMassResult(r));
+  };
+
   const handleDeleteAll = async ctx => {
     const opts = listOptionsOf(ctx.query);
     const {index} = sortOf(ctx.query);
     const example = makeExample(ctx, null);
-    // Delete-all footgun guard: an unscoped DELETE / must be explicit.
-    if (policy.confirmMassDelete && !opts.filter && !opts.search && !(example && Object.keys(example).length) && !parseFlag(ctx.query.confirm)) {
+    if (policy.confirmMassDelete && isUnscoped(opts, example, ctx.query)) {
       return error(
         Object.assign(new Error("Unscoped mass delete requires '?confirm=true' (or a filter / search scope)"), {
           status: 400,
@@ -311,8 +333,7 @@ export const createEngine = (adapter, options = {}) => {
     const overlay = overlayOf(body);
     const force = parseFlag(ctx.query.force);
     const result = await adapter.clone(key, item => ({...item, ...overlay}), {force});
-    if (result === undefined) return miss();
-    return empty();
+    return result === undefined ? miss() : empty();
   };
 
   const handleItemMove = async (ctx, key) => {
@@ -320,8 +341,7 @@ export const createEngine = (adapter, options = {}) => {
     const overlay = overlayOf(body);
     const force = parseFlag(ctx.query.force);
     const result = await adapter.move(key, item => ({...item, ...overlay}), {force});
-    if (result === undefined) return miss();
-    return empty();
+    return result === undefined ? miss() : empty();
   };
 
   const methodNotAllowed = (handlers = undefined) => ({
@@ -336,7 +356,7 @@ export const createEngine = (adapter, options = {}) => {
   // Route kind, then its method name, then HTTP method. Null prototypes: the
   // names come from the URL.
   const routes = {
-    root: {__proto__: null, GET: handleGetAll, POST: handlePost, DELETE: handleDeleteAll},
+    root: {__proto__: null, GET: handleGetAll, POST: handlePost, PATCH: handlePatchAll, DELETE: handleDeleteAll},
     collectionMethod: {
       __proto__: null,
       'by-keys': byKeys,

@@ -69,7 +69,8 @@ export interface HandlerOptions {
 /**
  * Build a `(req, res) =>` handler that wires the standard route pack to the
  * given Adapter. Routes:
- * - `GET/POST/DELETE /` — getList / post / deleteListByParams
+ * - `GET/POST/PATCH/DELETE /` — getList / post / patchListByParams / deleteListByParams.
+ *   A `PATCH` or a `DELETE` with no scope needs `?confirm=true`
  * - `GET /-by-names`, `DELETE /-by-names` — getByKeys (length-preserving,
  *   `null` at missing positions) / deleteByKeys (idempotent)
  * - `PUT /-load` — bulk putItems

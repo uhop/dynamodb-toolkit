@@ -4641,3 +4641,88 @@ test('Adapter: iterateList — a sort with no partition fails on the first read'
   t.equal(threw?.code, 'SortWithoutPartitionKey');
   t.equal(sent.length, 0);
 });
+
+// --- patchListByParams ---
+
+const patchClient = (rows, refuse = () => null) => {
+  const updates = [];
+  const client = makeMockClient(async ({input}) => {
+    if (!input.UpdateExpression) return {Items: rows, Count: rows.length};
+    updates.push(input);
+    const name = refuse(input.Key);
+    if (name) throw Object.assign(new Error(name), {name});
+    return {};
+  });
+  return {client, updates};
+};
+
+test('patchListByParams: sends the UpdateItem of patch to each row', async t => {
+  const {client, updates} = patchClient([{name: 'a', hp: 1}, {name: 'b'}]);
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name'], searchable: {kind: 1}});
+  const options = {delete: ['old'], arrayOps: [{op: 'add', path: 'visits', value: 1}]};
+  const r = await adapter.patchListByParams({TableName: 'T'}, {kind: 'Big'}, options);
+  t.equal(r.processed, 2);
+  t.deepEqual(
+    updates.map(({Key}) => Key),
+    [{name: 'a'}, {name: 'b'}]
+  );
+  const {params} = await adapter.makePatch({name: 'a'}, {kind: 'Big'}, options);
+  t.equal(updates[0].UpdateExpression.replace(/\d+/g, ''), params.UpdateExpression.replace(/\d+/g, ''));
+  t.matchString(updates[0].UpdateExpression, /ADD /, 'a counter stays atomic');
+  t.ok(Object.values(updates[0].ExpressionAttributeValues).includes('big'), 'the search mirror follows');
+});
+
+test('patchListByParams: a row that is gone is skipped, and another error is failed', async t => {
+  const names = {b: 'ConditionalCheckFailedException', c: 'ValidationException'};
+  const {client} = patchClient([{name: 'a'}, {name: 'b'}, {name: 'c'}], key => names[key.name]);
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name']});
+  const r = await adapter.patchListByParams({TableName: 'T'}, {hp: 1});
+  t.equal(r.processed, 1);
+  t.equal(r.skipped, 1);
+  t.deepEqual(
+    r.failed.map(({key, reason}) => ({key, reason})),
+    [{key: {name: 'c'}, reason: 'ValidationException'}]
+  );
+});
+
+test('patchListByParams: versionField holds each row to the version it read', async t => {
+  const {client, updates} = patchClient([{name: 'a', _v: 3}, {name: 'b', _v: 5}, {name: 'c'}], key => key.name === 'b' && 'ConditionalCheckFailedException');
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name'], technicalPrefix: '_', versionField: '_v'});
+  const r = await adapter.patchListByParams({TableName: 'T'}, {hp: 1});
+  t.equal(r.processed, 2);
+  t.deepEqual(
+    r.conflicts.map(({key, reason}) => ({key, reason})),
+    [{key: {name: 'b'}, reason: 'VersionConflict'}]
+  );
+  t.ok(Object.values(updates[0].ExpressionAttributeValues).includes(3));
+  for (const {ConditionExpression} of updates) t.matchString(ConditionExpression, /attribute_exists\(/, 'never brings a deleted row back');
+});
+
+test('patchListByParams: a refused patch reads nothing', async t => {
+  let calls = 0;
+  const client = makeMockClient(async () => (++calls, {Items: []}));
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name'], technicalPrefix: '_', versionField: '_v'});
+  for (const [patch, options] of [
+    [{_secret: 1}, undefined],
+    [{}, {delete: ['_v']}]
+  ]) {
+    let threw;
+    try {
+      await adapter.patchListByParams({TableName: 'T'}, patch, options);
+    } catch (err) {
+      threw = err;
+    }
+    t.equal(threw?.code, 'ReservedField');
+  }
+  t.equal(calls, 0);
+});
+
+test('patchListByParams: stops at maxItems with a cursor', async t => {
+  const client = makeMockClient(async ({input}) =>
+    input.UpdateExpression ? {} : {Items: [{name: 'a'}, {name: 'b'}], Count: 2, LastEvaluatedKey: {name: 'b'}}
+  );
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name']});
+  const r = await adapter.patchListByParams({TableName: 'T'}, {hp: 1}, {maxItems: 2});
+  t.equal(r.processed, 2);
+  t.ok(r.cursor);
+});

@@ -35,6 +35,10 @@ export const makeMockAdapter = (overrides = {}) => {
       push({fn: 'deleteListByParams', params, opts});
       return {processed: 5};
     },
+    async patchListByParams(params, patchBody, opts) {
+      push({fn: 'patchListByParams', params, patch: patchBody, opts});
+      return {processed: 4};
+    },
     async _buildListParams(opts, project, example, index) {
       push({fn: '_buildListParams', opts, project, example, index});
       return {IndexName: index, _built: true};

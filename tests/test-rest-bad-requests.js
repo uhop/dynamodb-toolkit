@@ -30,6 +30,8 @@ const options = {sortableIndices: {mass: 'by-mass'}};
 
 const json = value => ({headers: {'content-type': 'application/json'}, body: JSON.stringify(value)});
 
+const PATCH_ROUTES = ['/earth', '/?eq-kind=p'];
+
 const arrayOp = op => ['PATCH', '/earth', {_arrayOps: [op]}, 400, 'BadPatch'];
 
 const reserved = body => ['PATCH', '/earth', body, 422, 'ReservedField'];
@@ -48,12 +50,15 @@ const REFUSED = [
   ['GET', '/?fields=*unknown', undefined, 400, 'BadFields'],
   ['GET', '/%E0%A4%A', undefined, 400, 'BadKey'],
   ['PUT', '/%E0%A4%A/-clone', {}, 400, 'BadKey'],
-  ...['POST /', 'PUT /earth', 'PATCH /earth'].flatMap(route => {
+  ...['POST /', 'PUT /earth', ...PATCH_ROUTES.map(path => 'PATCH ' + path)].flatMap(route => {
     const [method, path] = route.split(' ');
     return [undefined, null, [1], 'text', 5].map(body => [method, path, body, 400, 'BadBody']);
   }),
   ['POST', '/', {name: 'earth', _secret: 1}, 422, 'ReservedField'],
   ['PUT', '/earth', {_secret: 1}, 422, 'ReservedField'],
+  ['PATCH', '/?eq-kind=p', {_arrayOps: [{op: 'increment', path: 'mass', value: 1}]}, 400, 'BadPatch'],
+  ['PATCH', '/?eq-kind=p', {_delete: ['_v']}, 422, 'ReservedField'],
+  ['PATCH', '/?eq-kind=p', {_arrayOps: [{op: 'add', path: '_v', value: 5}]}, 422, 'ReservedField'],
   ['PUT', '/-load', [{name: 'earth', _secret: 1}], 422, 'ReservedField'],
   arrayOp(null),
   arrayOp({op: 'increment', path: 'mass', value: 1}),

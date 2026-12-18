@@ -67,6 +67,7 @@ export interface RestPolicy {
    * scoping — no filter, no search, and an empty `exampleFromContext` — is
    * rejected with `400 UnscopedMassDelete` unless the request carries
    * `?confirm=true`. Set `false` to restore the unguarded pre-3.8 behavior.
+   * An unscoped `PATCH /` always needs `?confirm=true`.
    */
   confirmMassDelete: boolean;
 }

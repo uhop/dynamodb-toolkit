@@ -406,7 +406,7 @@ test('REST: error envelope on validation failure', t =>
 
 test('REST: 405 on unsupported method', t =>
   run(t, async base => {
-    const res = await fetch(`${base}/`, {method: 'PATCH'});
+    const res = await fetch(`${base}/`, {method: 'PUT'});
     t.equal(res.status, 405);
   }));
 
@@ -445,4 +445,39 @@ test('e2e REST: conditional requests over versionField', async t => {
     t.equal(await statusOf('PUT', {'if-match': '"3"'}, {mass: 4}), 412, 'a replacement of a deleted item');
     t.equal(await statusOf('GET'), 404, 'neither brought it back');
   });
+});
+
+test('e2e REST: PATCH / patches the rows of its filter', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({
+    client: ctx.docClient,
+    table: ctx.tableName,
+    keyFields: ['name'],
+    technicalPrefix: '_',
+    versionField: '_v',
+    filterable: {crew: ['eq']}
+  });
+  const ships = ['ship-1', 'ship-2', 'ship-3'].map((name, i) => ({name, crew: i < 2 ? 'red' : 'blue', visits: 0}));
+  await adapter.putItems(ships);
+  await withServer(createHandler(adapter), async base => {
+    for (let i = 0; i < 2; ++i) {
+      const res = await fetch(base + '/?eq-crew=red', {
+        method: 'PATCH',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({docked: true, _arrayOps: [{op: 'add', path: 'visits', value: 1}]})
+      });
+      t.equal(res.status, 200);
+      t.deepEqual(await res.json(), {processed: 2});
+    }
+  });
+  const rows = await adapter.getByKeys(ships.map(({name}) => ({name})));
+  t.deepEqual(
+    rows.map(({visits, docked, _v}) => [visits, docked, _v]),
+    [
+      [2, true, 3],
+      [2, true, 3],
+      [0, undefined, 1]
+    ]
+  );
+  await adapter.deleteByKeys(ships.map(({name}) => ({name})));
 });
