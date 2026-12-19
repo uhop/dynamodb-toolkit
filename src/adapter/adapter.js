@@ -1475,7 +1475,20 @@ export class Adapter {
     });
   }
 
+  // DynamoDB would refuse such a patch once per row, and with `versionField` it
+  // would bump every version for nothing.
+  _checkPatchChanges(patch, options) {
+    const managed = [...this.primaryKeyAttrs, ...this.keyFields.map(field => field.name), this.versionField];
+    const names = Object.keys(patch instanceof Raw ? patch.item : patch);
+    if (options?.delete?.length || options?.arrayOps?.length || names.some(name => !managed.includes(name))) return;
+    throw Object.assign(new Error('The patch changes nothing: it has no field besides the key, no path to delete, and no array operation.'), {
+      status: 400,
+      code: 'BadPatch'
+    });
+  }
+
   async patchListByParams(params, patch, options) {
+    this._checkPatchChanges(patch, options);
     // A patch that is refused is refused for every row, so before any read.
     await this._preparePatch(patch, options);
     const patchOptions = {delete: options?.delete, separator: options?.separator, arrayOps: options?.arrayOps};

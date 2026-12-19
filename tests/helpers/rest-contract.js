@@ -204,7 +204,9 @@ export const runRestContract = (label, withClient) => {
     const adapter = makeMockAdapter({
       async deleteListByParams(_params, opts) {
         seenOpts = opts;
-        return {processed: 5, skipped: 1, failed: [{key: {name: 'x'}, reason: 'Unknown'}], conflicts: [], cursor: 'abc'};
+        const sdkError = Object.assign(new Error('from the SDK'), {$metadata: {requestId: 'r'}});
+        const failed = [{key: {name: 'x'}, reason: 'Unknown', details: 'from the SDK', sdkError}];
+        return {processed: 5, skipped: 1, failed, conflicts: [], cursor: 'abc'};
       }
     });
     await withClient(adapter, async call => {
@@ -214,7 +216,7 @@ export const runRestContract = (label, withClient) => {
       const body = await res.json();
       t.equal(body.processed, 5);
       t.equal(body.skipped, 1);
-      t.equal(body.failed.length, 1);
+      t.deepEqual(body.failed, [{key: {name: 'x'}, reason: 'Unknown', details: 'from the SDK'}], 'no SDK error on the wire');
       t.equal(body.cursor, 'abc');
       t.notOk('conflicts' in body, 'empty conflicts omitted');
       t.equal(seenOpts.maxItems, 7);

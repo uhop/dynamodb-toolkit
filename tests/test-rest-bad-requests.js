@@ -57,6 +57,7 @@ const REFUSED = [
   ['POST', '/', {name: 'earth', _secret: 1}, 422, 'ReservedField'],
   ['PUT', '/earth', {_secret: 1}, 422, 'ReservedField'],
   ['PATCH', '/?eq-kind=p', {_arrayOps: [{op: 'increment', path: 'mass', value: 1}]}, 400, 'BadPatch'],
+  ...[{}, {name: 'mars'}, {_dele: ['mass']}, {_delete: [], _arrayOps: []}].map(body => ['PATCH', '/?eq-kind=p', body, 400, 'BadPatch']),
   ['PATCH', '/?eq-kind=p', {_delete: ['_v']}, 422, 'ReservedField'],
   ['PATCH', '/?eq-kind=p', {_arrayOps: [{op: 'add', path: '_v', value: 5}]}, 422, 'ReservedField'],
   ['PUT', '/-load', [{name: 'earth', _secret: 1}], 422, 'ReservedField'],

@@ -1201,7 +1201,9 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * Resumable {@link Adapter.patch} of every item in a `Query` / `Scan` scope.
    * Each item gets the same `UpdateItem`, so `arrayOps` stay atomic, where
    * {@link Adapter.editListByParams} writes back what `mapFn` made of a row it
-   * read. A patch that `patch` would refuse throws before anything is read.
+   * read. A patch that `patch` would refuse throws before anything is read, and
+   * so does one that changes nothing (`status: 400`, `code: 'BadPatch'`): it has
+   * no field besides the key, nothing in `delete`, and no `arrayOps`.
    *
    * An item deleted after the read counts as `skipped`. With `versionField`
    * declared, an item changed or deleted after the read lands in `conflicts`.

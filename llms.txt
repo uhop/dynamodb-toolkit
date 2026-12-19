@@ -136,7 +136,7 @@ With an `eq` on the partition key (or a `KeyConditionExpression` already in `par
 - `moveByKeys(keys, mapFn, options?)` → `{processed}`; with `versionField`, also `skipped` / `failed` / `conflicts` (moved item by item, checked).
 - `moveListByParams(params, mapFn, options?)` → `MassOpResult` (resumable).
 - `editListByParams(params, mapFn, options?)` → `MassOpResult` (resumable; unchanged items → `skipped`).
-- `patchListByParams(params, patch, {delete?, separator?, arrayOps?, ...}?)` → `MassOpResult` — the `UpdateItem` of `patch`, sent to each row, so `arrayOps` stay atomic. A refused patch throws before any read. A row deleted after the read → `skipped`; with `versionField`, one changed or deleted → `conflicts`. `append` / `add` aren't idempotent: continue a partial run from its `cursor`.
+- `patchListByParams(params, patch, {delete?, separator?, arrayOps?, ...}?)` → `MassOpResult` — the `UpdateItem` of `patch`, sent to each row, so `arrayOps` stay atomic. A refused patch throws before any read, and so does one that changes nothing (`400 BadPatch`). A row deleted after the read → `skipped`; with `versionField`, one changed or deleted → `conflicts`. `append` / `add` aren't idempotent: continue a partial run from its `cursor`.
 - `rename(fromExample, toExample, options?)` → `MassOpResult` — subtree rename (put-then-delete, constructive first).
 - `cloneWithOverwrite(fromExample, toExample, options?)` → `MassOpResult` — delete-then-put at destination (destructive first).
 - `swapPrefix(srcPrefix, dstPrefix)` → mapFn that rewrites the leading keyField prefix. Throws at apply time when an item doesn't match `srcPrefix` (signals a mis-scoped upstream query).
@@ -240,7 +240,7 @@ A miss on an item route is a 404 with `{code: 'NotFound', message}`; a `policy.s
 
 `HEAD /:key` auto-promotes to `GET /:key` (body stripped). Method prefix `-` is configurable via `policy.methodPrefix`. The `-by-names` routes and `names` param remain as legacy aliases of `-by-keys` / `keys`.
 
-Mass routes (`PATCH /`, `DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
+Mass routes (`PATCH /`, `DELETE /`, `PUT /-clone`, `PUT /-move`) accept `?max-items=N` (soft per-request cap, page-boundary enforced) and `?resume=<token>` (opaque cursor from a prior response). The mass result body is `{processed, skipped?, failed?, conflicts?, cursor?}` — optional keys appear only when non-empty, so the historical `{processed}` shape is unchanged for clean runs. An entry of `failed` or `conflicts` has no `sdkError` over HTTP. On the mass routes, `?<op>-<field>=` and `?search=` scope the op to the rows `GET /` lists with them. A filter outside `filterable` (`BadFilterField` / `BadFilterOp`) and a search that is blank or covers no searchable field (`400 BadSearch`) refuse the request before anything is read.
 
 ### Query parameters
 

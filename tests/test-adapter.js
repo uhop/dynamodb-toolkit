@@ -4846,3 +4846,27 @@ test('post, clone, and a sequential deleteByKeys merge params into the write', a
   );
   t.deepEqual(params, {ReturnConsumedCapacity: 'TOTAL'});
 });
+
+test('patchListByParams: a patch that changes nothing is refused before any read', async t => {
+  for (const declaration of [{}, {technicalPrefix: '-', versionField: '-v'}]) {
+    const {client, updates} = patchClient([{name: 'a'}]);
+    let reads = 0;
+    const counting = {send: async command => (++reads, client.send(command))};
+    const stamp = item => ({...item, at: 1});
+    const adapter = new Adapter({client: counting, table: 'T', keyFields: ['name'], ...declaration, hooks: {prepare: stamp}});
+    for (const patch of [{}, {name: 'b'}, raw({}), ...(declaration.versionField ? [{'-v': 7}] : [])]) {
+      let threw;
+      try {
+        await adapter.patchListByParams({}, patch, {delete: [], arrayOps: []});
+      } catch (err) {
+        threw = err;
+      }
+      t.equal(threw?.code, 'BadPatch');
+      t.equal(threw?.status, 400);
+    }
+    t.equal(reads, 0);
+
+    t.equal((await adapter.patchListByParams({}, {}, {delete: ['hp']})).processed, 1, 'a delete alone changes something');
+    t.equal(updates.length, 1);
+  }
+});
