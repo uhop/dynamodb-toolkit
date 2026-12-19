@@ -1,8 +1,8 @@
 import type {MassWireOptions} from '../parsers/parse-mass-options.js';
 
 /**
- * Build the options a mass route passes to `deleteListByParams` /
- * `cloneListByParams` / `moveListByParams`: the scope in `listOptions`
+ * Build the options a mass route passes to its `*ListByParams` method, such as
+ * `deleteListByParams`: the scope in `listOptions`
  * (`filter`, `search`, `fields`) with `?max-items` / `?resume`.
  *
  * Internal: shared by the `node:http` handler and the framework adapters.

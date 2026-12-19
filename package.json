@@ -1,6 +1,6 @@
 {
   "name": "dynamodb-toolkit",
-  "version": "3.9.0",
+  "version": "3.10.0",
   "description": "Zero-dependency DynamoDB toolkit (AWS SDK v3) — Adapter with hooks, expression builders, batch/transaction chunking, mass operations, offset + cursor pagination, REST handler, and Express/Koa/Fetch/Lambda adapters.",
   "type": "module",
   "main": "./src/index.js",
@@ -89,15 +89,15 @@
     "@aws-sdk/lib-dynamodb": "^3.0.0"
   },
   "devDependencies": {
-    "@aws-sdk/client-dynamodb": "^3.1189.0",
-    "@aws-sdk/lib-dynamodb": "^3.1189.0",
+    "@aws-sdk/client-dynamodb": "^3.1191.0",
+    "@aws-sdk/lib-dynamodb": "^3.1191.0",
     "@types/aws-lambda": "^8.10.165",
     "@types/express": "^5.0.6",
     "@types/koa": "^3.0.6",
     "@types/node": "^26.6.12",
     "express": "^5.3.0",
     "koa": "^3.3.0",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "tape-six": "^1.18.1",
     "typescript": "^7.0.2"
   },

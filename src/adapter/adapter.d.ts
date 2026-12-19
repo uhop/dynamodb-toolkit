@@ -71,8 +71,8 @@ export interface IndexKeySpec {
  * but typically paired with `projection: 'keys-only'` to minimise GSI
  * storage cost.
  *
- * `cloneListByParams`, `moveListByParams`, and `editListByParams` need whole
- * items: through an index whose `projection` isn't `'all'`, they BatchGet them
+ * `cloneListByParams`, `moveListByParams`, `editListByParams`, and
+ * `patchListByParams` read whole items: through an index whose `projection` isn't `'all'`, they BatchGet them
  * from the base table, with or without `indirect`.
  */
 export interface IndexSpec {
@@ -460,8 +460,8 @@ export interface MassOptions {
    * Soft cap on items processed in this call. Page-boundary enforced —
    * the current page finishes before the cap takes effect. When reached,
    * the result includes a `cursor` so the caller can resume via
-   * `resumeToken`. Only honored by list-op variants
-   * (`deleteListByParams`, `cloneListByParams`, `moveListByParams`).
+   * `resumeToken`. Only honored by the methods that list their own rows, such
+   * as `deleteListByParams` and `patchListByParams`.
    */
   maxItems?: number;
   /**
