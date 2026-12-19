@@ -493,23 +493,23 @@ test('e2e: an edit that becomes a move copies the row as it is at the move', asy
   }
 });
 
+const compositeTable = table => ({
+  TableName: table,
+  BillingMode: 'PAY_PER_REQUEST',
+  KeySchema: [
+    {AttributeName: 'state', KeyType: 'HASH'},
+    {AttributeName: '_sk', KeyType: 'RANGE'}
+  ],
+  AttributeDefinitions: [
+    {AttributeName: 'state', AttributeType: 'S'},
+    {AttributeName: '_sk', AttributeType: 'S'}
+  ]
+});
+
 test('e2e: composite keys: an edit of a list that becomes a move takes the row it read', async t => {
   if (skipIfNoDocker(t)) return;
   const table = 'places-' + Math.random().toString(36).slice(2, 8);
-  await ctx.client.send(
-    new CreateTableCommand({
-      TableName: table,
-      BillingMode: 'PAY_PER_REQUEST',
-      KeySchema: [
-        {AttributeName: 'state', KeyType: 'HASH'},
-        {AttributeName: '_sk', KeyType: 'RANGE'}
-      ],
-      AttributeDefinitions: [
-        {AttributeName: 'state', AttributeType: 'S'},
-        {AttributeName: '_sk', AttributeType: 'S'}
-      ]
-    })
-  );
+  await ctx.client.send(new CreateTableCommand(compositeTable(table)));
   try {
     const adapter = new Adapter({client: ctx.docClient, table, keyFields: ['state', 'city'], structuralKey: '_sk', technicalPrefix: '_'});
     const parent = {state: 'TX', capital: 'Austin'};
@@ -530,4 +530,72 @@ test('e2e: composite keys: an edit of a list that becomes a move takes the row i
   } finally {
     await ctx.client.send(new DeleteTableCommand({TableName: table}));
   }
+});
+
+test('e2e: descending and keysOnly on lists from params', async t => {
+  if (skipIfNoDocker(t)) return;
+  const table = 'cities-' + Math.random().toString(36).slice(2, 8);
+  await ctx.client.send(new CreateTableCommand(compositeTable(table)));
+  try {
+    const adapter = new Adapter({client: ctx.docClient, table, keyFields: ['state', 'city'], structuralKey: '_sk', technicalPrefix: '_'});
+    const cities = ['Austin', 'Dallas', 'El Paso', 'Waco'];
+    await adapter.putItems(cities.map((city, mass) => ({state: 'TX', city, mass})));
+    const reversed = cities.toReversed();
+
+    const page = await adapter.getListUnder({state: 'TX'}, {descending: true, keysOnly: true, offset: 1, limit: 2});
+    t.deepEqual(page.data, [
+      {state: 'TX', city: 'El Paso'},
+      {state: 'TX', city: 'Dallas'}
+    ]);
+    t.equal(page.total, 4);
+
+    const params = {...adapter.buildKey({state: 'TX'}), TableName: table};
+    const first = await adapter.getPageByParams(params, {descending: true, limit: 3});
+    const rest = await adapter.getPageByParams(params, {descending: true, limit: 3, cursor: first.cursor});
+    t.deepEqual(
+      [...first.data, ...rest.data].map(({city}) => city),
+      reversed
+    );
+
+    const seen = [];
+    for await (const {city} of adapter.iterateListUnder({state: 'TX'}, {descending: true})) seen.push(city);
+    t.deepEqual(seen, reversed);
+
+    t.equal((await adapter.getListByParams({}, {descending: true})).data.length, 4, 'a Scan has no order to reverse');
+  } finally {
+    await ctx.client.send(new DeleteTableCommand({TableName: table}));
+  }
+});
+
+test('e2e: clone takes a condition on its destination in params', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name']});
+  await adapter.put({name: 'source', mass: 1}, {force: true});
+  await adapter.put({name: 'target', mass: 0, locked: true}, {force: true});
+  const toTarget = item => ({...item, name: 'target'});
+  const params = {ConditionExpression: '#l = :l', ExpressionAttributeNames: {'#l': 'locked'}, ExpressionAttributeValues: {':l': false}};
+
+  t.equal(await errorOf(adapter.clone({name: 'source'}, toTarget, {force: true, params})), 'ConditionalCheckFailedException');
+  await adapter.patch({name: 'target'}, {locked: false});
+  t.equal(await errorOf(adapter.clone({name: 'source'}, toTarget, {force: true, params})), null);
+  t.deepEqual(await adapter.getByKey({name: 'target'}), {name: 'target', mass: 1});
+  await adapter.deleteByKeys([{name: 'source'}, {name: 'target'}]);
+});
+
+test('e2e: edit and move take a condition on their item in params', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name']});
+  const key = {name: 'held'};
+  await adapter.put({...key, mass: 1}, {force: true});
+  const massIs = value => ({params: {ConditionExpression: '#m = :m', ExpressionAttributeNames: {'#m': 'mass'}, ExpressionAttributeValues: {':m': value}}});
+  const heavier = item => ({...item, mass: item.mass + 1});
+  const renamed = item => ({...item, name: 'held-2'});
+
+  t.equal(await errorOf(adapter.edit(key, heavier, massIs(7))), 'ConditionalCheckFailedException');
+  t.equal(await errorOf(adapter.edit(key, heavier, massIs(1))), null);
+  t.equal(await errorOf(adapter.move(key, renamed, massIs(7))), 'TransactionCanceledException');
+  t.deepEqual(await adapter.getByKey(key), {...key, mass: 2});
+  t.equal(await errorOf(adapter.move(key, renamed, massIs(2))), null);
+  t.deepEqual(await adapter.getByKey({name: 'held-2'}), {name: 'held-2', mass: 2});
+  await adapter.delete({name: 'held-2'});
 });

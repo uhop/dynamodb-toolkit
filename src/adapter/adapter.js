@@ -43,6 +43,14 @@ const MOVE_CHUNK = 12;
 
 const withConsistentRead = (params, options) => (options?.consistent ? {...params, ConsistentRead: true} : params);
 
+// The options of a method that reads and then writes, for its read: a condition
+// in `params` is the write's, and DynamoDB refuses a read that carries one.
+const forRead = options => {
+  if (!options?.params?.ConditionExpression) return options;
+  const {ConditionExpression, ...params} = options.params;
+  return {...options, params};
+};
+
 // AWS SDK CCF ("ConditionalCheckFailedException") is the signal for
 // ifNotExists / ifExists. Detected by .name because the DocumentClient
 // exposes the error class identity differently across versions /
@@ -1168,7 +1176,8 @@ export class Adapter {
     // attribute_not_exists already covers the race where another
     // writer got there first).
     const {item: versioned} = this._applyVersionToItem(item);
-    let p = {TableName: this.table, Item: this._prepareItem(versioned)};
+    let p = this._cloneParams(options?.params);
+    p.Item = this._prepareItem(versioned);
     p = this._checkExistence(p, true);
     if (options?.returnFailedItem) p.ReturnValuesOnConditionCheckFailure = 'ALL_OLD';
     p = this.hooks.updateInput(p, {name: 'post'});
@@ -1373,7 +1382,7 @@ export class Adapter {
     // mirrors) — the toolkit re-adds them, so they are never missed.
     const readFields = options?.readFields;
     const addVersion = !!this.versionField && !!readFields && !readFields.includes(this.versionField);
-    const rawResult = await this.getByKey(key, addVersion ? [...readFields, this.versionField] : readFields, {...options, reviveItems: false});
+    const rawResult = await this.getByKey(key, addVersion ? [...readFields, this.versionField] : readFields, {...forRead(options), reviveItems: false});
     if (rawResult === undefined) return undefined;
     const rawItem = rawResult instanceof Raw ? rawResult.item : rawResult;
 
@@ -1993,6 +2002,19 @@ export class Adapter {
     });
   }
 
+  // The options that shape the request of a list, whoever built `params`.
+  _shapeListParams(params, options) {
+    let p = withConsistentRead(params, options);
+    if (options?.descending) p = {...p, ScanIndexForward: false};
+    if (options?.keysOnly) {
+      p = this._cloneParams(p);
+      delete p.ProjectionExpression;
+      const names = this.keyFields.map(field => field.name);
+      p = addProjection(p, names, null, true);
+    }
+    return p;
+  }
+
   _prepareListParams(params, options) {
     this._checkConsistentRead(params);
     const isIndirect = this._isIndirect(params, options);
@@ -2003,17 +2025,18 @@ export class Adapter {
 
   // Indirect second hop + revive — shared tail of getListByParams / getPageByParams.
   async _finishList(result, params, options, isIndirect) {
+    const fields = options?.keysOnly ? undefined : options?.fields;
     if (isIndirect && result.data.length) {
-      const baseParams = options?.fields ? addProjection(this._cloneParams(params), options.fields, this.projectionFieldMap, true) : params;
+      const baseParams = fields ? addProjection(this._cloneParams(params), fields, this.projectionFieldMap, true) : params;
       result.data = await this._readBaseRows(result.data, baseParams, options);
     }
 
-    result.data = result.data.map(item => this._reviveOne(item, options?.fields, options));
+    result.data = result.data.map(item => this._reviveOne(item, fields, options));
     return result;
   }
 
   async getListByParams(params, options) {
-    params = withConsistentRead(params, options);
+    params = this._shapeListParams(params, options);
     const {activeParams, isIndirect} = this._prepareListParams(params, options);
     const needTotal = options?.needTotal !== false;
     const result = await paginateList(this.client, activeParams, options, needTotal);
@@ -2028,7 +2051,7 @@ export class Adapter {
   }
 
   async getPageByParams(params, options) {
-    params = withConsistentRead(params, options);
+    params = this._shapeListParams(params, options);
     const {activeParams, isIndirect} = this._prepareListParams(params, options);
     const result = await cursorList(this.client, activeParams, options);
     return this._finishList(result, params, options, isIndirect);
@@ -2048,7 +2071,7 @@ export class Adapter {
   }
 
   async *iterateListByParams(params, options) {
-    params = withConsistentRead(params, options);
+    params = this._shapeListParams(params, options);
     const {activeParams, isIndirect} = this._prepareListParams(params, options);
     for await (const page of iterateList(this.client, activeParams)) {
       const items = /** @type {Record<string, unknown>[]} */ (page.Items || []);
@@ -2095,7 +2118,7 @@ export class Adapter {
     if (strategy === 'sequential') {
       let processed = 0;
       for (const key of keys) {
-        await this.delete(key);
+        await this.delete(key, {params: options?.params});
         ++processed;
       }
       return {processed};
@@ -2267,19 +2290,19 @@ export class Adapter {
   // --- single clone / move ---
 
   async clone(key, mapFn, options) {
-    const item = await this.getByKey(key, undefined, {...options, reviveItems: true});
+    const item = await this.getByKey(key, undefined, {...forRead(options), reviveItems: true});
     if (item === undefined) return undefined;
     const cloned = mapFn ? mapFn(item) : item;
     if (options?.force) {
       await this.put(cloned, {force: true, params: options?.params});
     } else {
-      await this.post(cloned);
+      await this.post(cloned, {params: options?.params});
     }
     return cloned;
   }
 
   async move(key, mapFn, options) {
-    const item = await this.getByKey(key, undefined, {...options, reviveItems: true});
+    const item = await this.getByKey(key, undefined, {...forRead(options), reviveItems: true});
     if (item === undefined) return undefined;
     const cloned = mapFn ? mapFn(item) : item;
 
@@ -2315,24 +2338,9 @@ export class Adapter {
     let p = this.hooks.prepareListInput(example || {}, resolvedIndex);
     p = withConsistentRead(this._cloneParams(p), options);
     if (resolvedIndex) p.IndexName = resolvedIndex;
-    if (options?.descending) p.ScanIndexForward = false;
-    // Project either the caller's `keysOnly` shortcut or explicit fields.
-    // `options.keysOnly: true` takes precedence — "I just want identities"
-    // expands to the keyFields names. Otherwise honor `options.fields`
-    // (REST-layer wildcards like `?fields=*keys` are already expanded
-    // before we see them).
-    if (project) {
-      if (options?.keysOnly) {
-        p = addProjection(
-          p,
-          this.keyFields.map(f => f.name),
-          null,
-          true
-        );
-      } else if (options?.fields) {
-        p = addProjection(p, options.fields, this.projectionFieldMap);
-      }
-    }
+    if (project && options?.fields && !options.keysOnly) p = addProjection(p, options.fields, this.projectionFieldMap);
+    // `descending` and `keysOnly` are applied by the *ByParams methods
+    // (`_shapeListParams`), which these params go to.
     // options.filter / options.search are not applied here: the *ListByParams
     // method that takes these params does it (`_applyScope`), so it needs
     // the same options.

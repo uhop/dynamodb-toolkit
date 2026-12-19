@@ -4771,3 +4771,78 @@ test('editListByParams: a move takes the stored key of a composite row', async t
   t.deepEqual(sent.find(input => input.Key).Key, stored, 'read');
   t.deepEqual(sent.at(-1).TransactItems.find(item => item.Delete).Delete.Key, stored, 'deleted');
 });
+
+// --- options of a list whose params the caller built ---
+
+const LISTS = {
+  getListByParams: (adapter, params, options) => adapter.getListByParams(params, options),
+  getPageByParams: (adapter, params, options) => adapter.getPageByParams(params, options),
+  iterateListByParams: (adapter, params, options) => collect(adapter.iterateListByParams(params, options)),
+  getListUnder: (adapter, _params, options) => adapter.getListUnder({state: 'TX'}, options),
+  iterateListUnder: (adapter, _params, options) => collect(adapter.iterateListUnder({state: 'TX'}, options))
+};
+
+const projected = ({ProjectionExpression = '', ExpressionAttributeNames = {}}) =>
+  ProjectionExpression.split(',').map(alias => ExpressionAttributeNames[alias] || alias);
+
+for (const [method, list] of Object.entries(LISTS)) {
+  test(`${method}: descending and keysOnly shape the request`, async t => {
+    const sent = [];
+    const client = makeMockClient(async ({input}) => {
+      if (input.Select !== 'COUNT') sent.push(input);
+      return {Items: [{state: 'TX', city: 'Austin'}], Count: 1};
+    });
+    const adapter = new Adapter({client, table: 'T', keyFields: ['state', 'city'], structuralKey: '-sk'});
+    const params = {...adapter.buildKey({state: 'TX'}), ProjectionExpression: 'mass'};
+
+    await list(adapter, params, {descending: true, keysOnly: true, fields: ['mass']});
+    t.equal(sent[0].ScanIndexForward, false);
+    t.deepEqual(projected(sent[0]), ['state', 'city'], 'keysOnly wins over fields and over the projection of params');
+
+    await list(adapter, params, {});
+    t.notOk('ScanIndexForward' in sent[1]);
+    t.equal(params.ProjectionExpression, 'mass', 'the params of the caller stay as they are');
+  });
+}
+
+test('getListByParams: keysOnly returns the keys, whatever fields says', async t => {
+  const client = makeMockClient(async () => ({Items: [{name: 'a'}], Count: 1}));
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name']});
+  for (const list of ['getList', 'getPage']) {
+    const {data} = await adapter[list]({keysOnly: true, fields: ['mass']});
+    t.deepEqual(data, [{name: 'a'}], list);
+  }
+  t.deepEqual((await adapter.getListByParams({}, {keysOnly: true, fields: ['mass']})).data, [{name: 'a'}]);
+});
+
+test('getListByParams: keysOnly projects the second hop of an indirect index', async t => {
+  const reads = [];
+  const client = makeMockClient(async ({input}) => {
+    if (!input.RequestItems) return {Items: [{name: 'a'}], Count: 1};
+    reads.push(input.RequestItems.T);
+    return {Responses: {T: [{name: 'a'}]}};
+  });
+  const indices = {'by-kind': {type: 'gsi', pk: 'kind', projection: 'keys-only', indirect: true}};
+  const adapter = new Adapter({client, table: 'T', keyFields: ['name'], indices});
+  await adapter.getListByParams({IndexName: 'by-kind'}, {keysOnly: true});
+  t.deepEqual(projected(reads[0]), ['name']);
+});
+
+// --- params reach the write ---
+
+test('post, clone, and a sequential deleteByKeys merge params into the write', async t => {
+  const sent = [];
+  const adapter = new Adapter({client: editClient({name: 'a', hp: 1}, sent), table: 'T', keyFields: ['name']});
+  const params = {ReturnConsumedCapacity: 'TOTAL'};
+  await adapter.post({name: 'a'}, {params});
+  await adapter.clone({name: 'a'}, item => ({...item, name: 'b'}), {params});
+  await adapter.deleteByKeys([{name: 'a'}], {strategy: 'sequential', params});
+  const writes = sent.filter(input => input.ConditionExpression || (input.Key && sent.indexOf(input) === sent.length - 1));
+  t.equal(writes.length, 3);
+  t.ok(writes.every(input => input.ReturnConsumedCapacity === 'TOTAL'));
+  t.ok(
+    writes.slice(0, 2).every(input => /attribute_not_exists/.test(input.ConditionExpression)),
+    'create-only still'
+  );
+  t.deepEqual(params, {ReturnConsumedCapacity: 'TOTAL'});
+});

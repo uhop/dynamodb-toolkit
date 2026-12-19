@@ -315,6 +315,8 @@ export interface GetByIndexOptions extends GetOptions {
 
 /** Options for `post`. */
 export interface PostOptions {
+  /** Extra DynamoDB input merged into the Command. */
+  params?: Record<string, unknown>;
   /**
    * When `true`, sets `ReturnValuesOnConditionCheckFailure: 'ALL_OLD'`. If the
    * `attribute_not_exists` check fails, the thrown `ConditionalCheckFailedException`
@@ -393,7 +395,8 @@ export interface EditOptions {
   /** Extra DynamoDB input merged into the Command. */
   params?: Record<string, unknown>;
   /**
-   * When `true`, sets `ReturnValuesOnConditionCheckFailure: 'ALL_OLD'`.
+   * When `true`, sets `ReturnValuesOnConditionCheckFailure: 'ALL_OLD'`. An
+   * edit that becomes a move ignores it.
    */
   returnFailedItem?: boolean;
   /**
@@ -429,13 +432,14 @@ export interface DeleteOptions {
 export interface CloneOptions {
   /** When `true`, the destination write uses `put({force: true})` instead of `post`. */
   force?: boolean;
-  /** Extra DynamoDB input merged into the Command. */
+  /** Extra DynamoDB input merged into the read and the write. A `ConditionExpression` goes to the write alone. */
   params?: Record<string, unknown>;
-  /** When `false`, the source read returns `Raw<T>`. */
-  reviveItems?: boolean;
 }
 
-/** Options for `move`. */
+/**
+ * Options for `move`. `params` merge into the read, the delete of the source,
+ * and, with `force`, the write of the copy.
+ */
 export interface MoveOptions extends CloneOptions {
   /** Extra condition clauses on the source item. When they fail, nothing is written. */
   conditions?: ConditionClause[];
@@ -516,7 +520,7 @@ export interface MassListOptions extends MassOptions, Pick<ListOptions, 'filter'
   fields?: ListOptions['fields'];
 }
 
-/** Options for list reads (`getList` / `getListByParams` / `getPage` / `getPageByParams`). */
+/** Options for list reads (`getList` / `getPage`). The other list methods take a part of them. */
 export interface ListOptions {
   /** Zero-based starting offset. Default `0`. Offset paging only — ignored by `getPage*`. */
   offset?: number;
@@ -573,6 +577,8 @@ export interface ListOptions {
   >;
   /** When `true`, the search query is not lowercased. */
   caseSensitive?: boolean;
+  /** Lists the items created at or before this point. See {@link MassOptions.asOf}. */
+  asOf?: MassOptions['asOf'];
   /** When `false`, skip the `Select: 'COUNT'` pass and omit `total`. Default `true`. */
   needTotal?: boolean;
   /** When `false`, return items wrapped in `Raw<T>`. */
@@ -596,10 +602,21 @@ export interface ListOptions {
 }
 
 /**
- * Options for `iterateList` / `iterateListUnder` / `iterateListByParams`:
+ * Options for `iterateList`:
  * {@link ListOptions} without paging, since an iterator reads every page.
  */
 export type IterateOptions = Omit<ListOptions, 'offset' | 'limit' | 'cursor' | 'needTotal'>;
+
+/**
+ * Options for `getListByParams` / `getListUnder` / `getPageByParams`:
+ * {@link ListOptions} without `sort` and `useIndex`. The query is already built,
+ * and its key condition names the keys of one index, so the index is chosen
+ * there: set `params.IndexName` with a condition on the keys of that index.
+ */
+export type ListByParamsOptions = Omit<ListOptions, 'sort' | 'useIndex'>;
+
+/** Options for `iterateListByParams` / `iterateListUnder`: {@link IterateOptions} without `sort` and `useIndex`, as in {@link ListByParamsOptions}. */
+export type IterateByParamsOptions = Omit<IterateOptions, 'sort' | 'useIndex'>;
 
 /**
  * A write or read descriptor returned by the Adapter's `make*` builders.
@@ -900,11 +917,11 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * `prepareListInput` hook.
    *
    * @param params Pre-built DynamoDB `Query` / `Scan` input.
-   * @param options Paging / sorting / revive options.
+   * @param options Paging / order / filter / revive options.
    * @returns Same envelope shape as {@link Adapter.getList} — a single page of items plus
    *   `offset`/`limit`/optional `total`.
    */
-  getListByParams(params: Record<string, unknown>, options?: ListOptions): Promise<PaginatedResult<TItem>>;
+  getListByParams(params: Record<string, unknown>, options?: ListByParamsOptions): Promise<PaginatedResult<TItem>>;
 
   /**
    * Sugar for the common "list descendants under a partial key" pattern —
@@ -913,11 +930,11 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * with {@link Adapter.getListByParams} directly.
    *
    * @param partialKey Contiguous-from-start map of keyFields values.
-   * @param options Paging / sorting / projection / filter / revive options.
+   * @param options Paging / order / projection / filter / revive options.
    * @returns One page: `data` has up to `limit` items (descendants of
    *   `partialKey`), with the same envelope as `getList`.
    */
-  getListUnder(partialKey: Partial<TItem>, options?: ListOptions): Promise<PaginatedResult<TItem>>;
+  getListUnder(partialKey: Partial<TItem>, options?: ListByParamsOptions): Promise<PaginatedResult<TItem>>;
 
   /**
    * Cursor-paged list of items — DynamoDB's native `LastEvaluatedKey`
@@ -944,7 +961,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * @param options Cursor / limit / revive options.
    * @returns One page of items plus `limit` and optional `cursor`.
    */
-  getPageByParams(params: Record<string, unknown>, options?: ListOptions): Promise<CursorPage<TItem>>;
+  getPageByParams(params: Record<string, unknown>, options?: ListByParamsOptions): Promise<CursorPage<TItem>>;
 
   /**
    * Every item of a list, one at a time, built via the `prepareListInput`
@@ -968,10 +985,10 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * `partialKey` is excluded. See {@link Adapter.iterateList}.
    *
    * @param partialKey Contiguous-from-start map of keyFields values.
-   * @param options Sorting / projection / filter / revive options.
+   * @param options Order / projection / filter / revive options.
    * @returns Async generator of items (revived unless `reviveItems: false`).
    */
-  iterateListUnder(partialKey: Partial<TItem>, options?: IterateOptions): AsyncGenerator<TItem, void, undefined>;
+  iterateListUnder(partialKey: Partial<TItem>, options?: IterateByParamsOptions): AsyncGenerator<TItem, void, undefined>;
 
   /**
    * Every item of a list from caller-built DynamoDB params, one at a time.
@@ -982,12 +999,12 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * @param options Filter / search / revive options.
    * @returns Async generator of items (revived unless `reviveItems: false`).
    */
-  iterateListByParams(params: Record<string, unknown>, options?: IterateOptions): AsyncGenerator<TItem, void, undefined>;
+  iterateListByParams(params: Record<string, unknown>, options?: IterateByParamsOptions): AsyncGenerator<TItem, void, undefined>;
 
   /** @deprecated Use {@link Adapter.getList}. Removed in a future minor. */
   getAll(options?: ListOptions, example?: Partial<TItem>, index?: string): Promise<PaginatedResult<TItem>>;
   /** @deprecated Use {@link Adapter.getListByParams}. Removed in a future minor. */
-  getAllByParams(params: Record<string, unknown>, options?: ListOptions): Promise<PaginatedResult<TItem>>;
+  getAllByParams(params: Record<string, unknown>, options?: ListByParamsOptions): Promise<PaginatedResult<TItem>>;
 
   // --- Writes — single ---
 

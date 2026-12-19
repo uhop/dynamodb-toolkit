@@ -10,7 +10,7 @@
 // and extend the tape6 glob — tape-six runs `.ts` files natively on Node >= 22.
 
 import test from 'tape-six';
-import {Adapter, Raw, raw, TransactionLimitExceededError} from 'dynamodb-toolkit';
+import {Adapter, Raw, raw, TransactionLimitExceededError, type ListByParamsOptions} from 'dynamodb-toolkit';
 import {buildUpdate, buildCondition, cleanParams, type ConditionClause} from 'dynamodb-toolkit/expressions';
 import {applyTransaction, TRANSACTION_LIMIT, backoff, type TransactWriteDescriptor} from 'dynamodb-toolkit/batch';
 import type {DynamoDBDocumentClient, UpdateCommandInput} from '@aws-sdk/lib-dynamodb';
@@ -51,6 +51,28 @@ test('typed: iterators yield typed items and take no paging options', async t =>
   t.deepEqual(climates, ['frozen']);
   // @ts-expect-error an iterator reads every page, so it has no `limit`
   adapter.iterateList({limit: 10});
+});
+
+test('typed: an option that a method cannot honor is an error', async t => {
+  const adapter = new Adapter<Planet, PlanetKey>({
+    client: makeClient(async () => ({Items: [], Count: 0})),
+    table: 'Planets',
+    keyFields: ['name'],
+    technicalPrefix: '_',
+    createdAtField: '_at'
+  });
+  const options: ListByParamsOptions = {descending: true, keysOnly: true, asOf: 5};
+  const {data} = await adapter.getListByParams({}, options);
+  t.deepEqual(data, []);
+  // @ts-expect-error `params` holds the index
+  await adapter.getListByParams({}, {useIndex: 'by-climate'});
+  // @ts-expect-error `params` holds the order's index
+  await adapter.getPageByParams({KeyConditionExpression: '#n = :n'}, {sort: 'climate'});
+  // @ts-expect-error the same for an iterator
+  adapter.iterateListByParams({}, {useIndex: 'by-climate'});
+  // @ts-expect-error `mapFn` always gets the revived item
+  await adapter.clone({name: 'Hoth'}, undefined, {reviveItems: false});
+  await adapter.getList({useIndex: 'by-climate'});
 });
 
 test('typed: raw() preserves the inner type through the wrapper', t => {

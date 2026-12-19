@@ -107,7 +107,7 @@ With an `eq` on the partition key (or a `KeyConditionExpression` already in `par
 - `getByIndex(indexName, key, fields?, options?)` → `TItem | undefined`. `findOne` over an index: a `Query` with `Limit: 2` on a declared index (its pk, and its sk when `key` has it), then a base-table `GetItem` for an indirect index. Throws `IndexKeyNotUnique` when two rows match (DynamoDB keeps no uniqueness on an index key). A GSI read is eventually consistent; `consistent` applies to the read that returns the row. `options`: `{consistent, reviveItems, ignoreIndirection, params}`.
 - `getByKeys(keys, fields?, options?)` → `(TItem | undefined)[]` — length-preserving; `undefined` at missing positions.
 - `getList(options?, example?, index?)` → `{data, offset, limit, total?}`.
-- `getListByParams(params, options?)` → same envelope; skips `prepareListInput`.
+- `getListByParams(params, options?)` → same envelope; skips `prepareListInput`. `descending` and `keysOnly` apply to `params`, as they do in every list method. No `sort` or `useIndex` here, in `getPageByParams`, or in the `Under` and iterator versions: `params.IndexName` and its key condition choose the index.
 - `getListUnder(partialKey, options?)` → sugar for `getListByParams(buildKey(partialKey), options)`.
 - `getPage(options?, example?, index?)` → `{data, limit, cursor?}` — native `LastEvaluatedKey` paging; constant cost per page, no `total`. Pass `options.cursor` from the prior page; a filtered page may be short (even empty) and still carry a cursor.
 - `getPageByParams(params, options?)` → same page shape; skips `prepareListInput`.
@@ -119,17 +119,17 @@ With an `eq` on the partition key (or a `KeyConditionExpression` already in `par
 - `coerceFilterValue(field, value)` → value coerced to the field's declared type (`filterable` `{ops, type}` → keyFields / index keys → `'string'` pass-through). Public for custom filter paths.
 
 ### Writes — single
-- `post(item, {returnFailedItem?}?)` — create-only (`attribute_not_exists`). 409 on collision.
+- `post(item, {params?, returnFailedItem?}?)` — create-only (`attribute_not_exists`). 409 on collision.
 - `put(item, {force?, conditions?, params?, returnFailedItem?}?)` — update-only unless `force`.
 - `patch(key, patch, {delete?, separator?, arrayOps?, conditions?, expectedVersion?, params?, returnFailedItem?}?)` — partial update; key fields auto-stripped from patch.
 - `edit(key, mapFn, {readFields?, conditions?, allowKeyChange?, params?, returnFailedItem?}?)` → revived new item or `undefined` — read → mapFn → shallow diff → UpdateItem. Throws `KeyFieldChanged` on key mutation unless `allowKeyChange`, which turns the edit into a `move`: it reads the whole item again and runs `mapFn` on it. `conditions` guard the item in both cases.
 - `delete(key, {conditions?, expectedVersion?, params?, returnFailedItem?}?)` — idempotent without conditions.
-- `clone(key, mapFn?, {force?, params?, reviveItems?}?)` → written item or `undefined`.
+- `clone(key, mapFn?, {force?, params?}?)` → written item or `undefined`.
 - `move(key, mapFn?, {force?, conditions?, params?}?)` → written item or `undefined` — clone + delete in one `TransactWriteItems`. `conditions` guard the source.
 
 ### Writes — mass (resumable list-op variants return `MassOpResult`)
 - `putItems(items, options?)` → `{processed}`.
-- `deleteByKeys(keys, options?)` → `{processed}`.
+- `deleteByKeys(keys, options?)` → `{processed}`. `params` merge into each delete of `strategy: 'sequential'`.
 - `deleteListByParams(params, options?)` → `MassOpResult` (resumable).
 - `cloneByKeys(keys, mapFn, options?)` → `{processed}`.
 - `cloneListByParams(params, mapFn, options?)` → `MassOpResult` (resumable).

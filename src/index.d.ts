@@ -15,14 +15,21 @@ export {
   type AdapterOptions,
   type GetOptions,
   type GetByIndexOptions,
+  type PostOptions,
   type PutOptions,
   type PatchOptions,
+  type EditOptions,
   type DeleteOptions,
   type CloneOptions,
   type MoveOptions,
+  type CloneAllUnderOptions,
+  type MoveAllUnderOptions,
   type MassOptions,
   type MassListOptions,
   type ListOptions,
+  type ListByParamsOptions,
+  type IterateOptions,
+  type IterateByParamsOptions,
   type BatchDescriptor
 } from './adapter/adapter.js';
 export {type AdapterHooks, type OpName} from './adapter/hooks.js';
