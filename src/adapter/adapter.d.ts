@@ -435,8 +435,11 @@ export interface CloneOptions {
   reviveItems?: boolean;
 }
 
-/** Options for `move`. Same shape as {@link CloneOptions}. */
-export interface MoveOptions extends CloneOptions {}
+/** Options for `move`. */
+export interface MoveOptions extends CloneOptions {
+  /** Extra condition clauses on the source item. When they fail, nothing is written. */
+  conditions?: ConditionClause[];
+}
 
 /** Options for mass write operations. */
 export interface MassOptions {
@@ -1029,7 +1032,12 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    * When the diff touches any declared `keyFields`, throws
    * {@link KeyFieldChanged} unless `{allowKeyChange: true}` is set, in
    * which case the edit auto-promotes to a `move`
-   * (put-at-new-key + delete-at-old-key transaction).
+   * (put-at-new-key + delete-at-old-key transaction). The move reads the
+   * item again, whole, and runs `mapFn` on it, so `mapFn` runs twice.
+   *
+   * `options.conditions` guard the item in both cases. When they fail, the
+   * update throws `ConditionalCheckFailedException`, and the move
+   * `TransactionCanceledException`.
    */
   edit(key: TKey | Raw<TKey>, mapFn: (item: TItem) => TItem, options?: EditOptions): Promise<TItem | undefined>;
 
@@ -1062,7 +1070,7 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * @param key Source item key.
    * @param mapFn Transform from source to destination. Default identity.
-   * @param options Same shape as {@link CloneOptions}.
+   * @param options {@link CloneOptions}, and conditions on the source.
    * @returns The written (post-`mapFn`) item, or `undefined` when the source key missed.
    */
   move(key: TKey | Raw<TKey>, mapFn?: (item: TItem) => TItem, options?: MoveOptions): Promise<TItem | undefined>;
@@ -1167,7 +1175,9 @@ export class Adapter<TItem extends Record<string, unknown>, TKey = Partial<TItem
    *
    * Items that vanish between the scan and the update (race with
    * another writer) are bucketed into `skipped` via the
-   * `ConditionalCheckFailed` on the existence guard.
+   * `ConditionalCheckFailed` on the existence guard. So does an item that
+   * fails `options.conditions`. With `versionField` declared, both land in
+   * `conflicts`. A refused move lands in `failed`.
    */
   editListByParams(params: Record<string, unknown>, mapFn: (item: TItem) => TItem, options?: MassListOptions & EditOptions): Promise<MassOpResult>;
   /**

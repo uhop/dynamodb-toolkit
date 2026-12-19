@@ -433,3 +433,101 @@ test('e2e: versionField: an edit with readFields checks the version', async t =>
   }
   await adapter.delete(key);
 });
+
+test('e2e: edit holds to its conditions', async t => {
+  if (skipIfNoDocker(t)) return;
+  const adapter = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name']});
+  const key = {name: 'guarded'};
+  const stored = {...key, owner: 'ann', mass: 1, crew: 'x'};
+  const owned = value => ({conditions: [{path: 'owner', op: '=', value}]});
+  const heavier = item => ({...item, mass: item.mass + 1});
+  await adapter.put(stored, {force: true});
+
+  t.equal(await errorOf(adapter.edit(key, heavier, owned('bob'))), 'ConditionalCheckFailedException');
+  t.deepEqual(await adapter.getByKey(key), stored, 'refused');
+  t.equal(await errorOf(adapter.edit(key, heavier, owned('ann'))), null);
+  t.deepEqual(await adapter.getByKey(key), {...stored, mass: 2});
+
+  const byKey = {
+    TableName: ctx.tableName,
+    KeyConditionExpression: '#n = :n',
+    ExpressionAttributeNames: {'#n': 'name'},
+    ExpressionAttributeValues: {':n': key.name}
+  };
+  t.equal((await adapter.editListByParams(byKey, heavier, owned('bob'))).skipped, 1);
+  t.equal((await adapter.editListByParams(byKey, heavier, owned('ann'))).processed, 1);
+
+  const renamed = item => ({...item, name: 'guarded-2'});
+  t.equal(await errorOf(adapter.edit(key, renamed, {allowKeyChange: true, ...owned('bob')})), 'TransactionCanceledException');
+  t.equal(await adapter.getByKey({name: 'guarded-2'}), undefined, 'a refused move writes no copy');
+  t.equal(await errorOf(adapter.edit(key, renamed, {allowKeyChange: true, ...owned('ann')})), null);
+  t.deepEqual(await adapter.getByKey({name: 'guarded-2'}), {...stored, name: 'guarded-2', mass: 3});
+  await adapter.delete({name: 'guarded-2'});
+});
+
+test('e2e: an edit that becomes a move copies the row as it is at the move', async t => {
+  if (skipIfNoDocker(t)) return;
+  const plain = new Adapter({client: ctx.docClient, table: ctx.tableName, keyFields: ['name']});
+  const key = {name: 'moving'};
+  const target = {name: 'moved'};
+  const renamed = item => ({...item, ...target});
+
+  await plain.put({...key, mass: 1, crew: 'x'}, {force: true});
+  await plain.edit(key, renamed, {allowKeyChange: true, readFields: ['name']});
+  t.deepEqual(await plain.getByKey(target), {...target, mass: 1, crew: 'x'}, 'readFields drops nothing from the copy');
+  await plain.delete(target);
+
+  for (const declaration of [{keyFields: ['name']}, VERSIONED]) {
+    await new Adapter({client: ctx.docClient, table: ctx.tableName, ...declaration}).put({...key, mass: 1}, {force: true});
+    let reads = 0;
+    const client = {
+      send: async command => {
+        const result = await ctx.docClient.send(command);
+        if (command.constructor.name === 'GetCommand' && ++reads === 1) await plain.patch(key, {mass: 5});
+        return result;
+      }
+    };
+    await new Adapter({client, table: ctx.tableName, ...declaration}).edit(key, renamed, {allowKeyChange: true});
+    t.equal((await plain.getByKey(target)).mass, 5, 'a change after the first read is kept');
+    await plain.delete(target);
+  }
+});
+
+test('e2e: composite keys: an edit of a list that becomes a move takes the row it read', async t => {
+  if (skipIfNoDocker(t)) return;
+  const table = 'places-' + Math.random().toString(36).slice(2, 8);
+  await ctx.client.send(
+    new CreateTableCommand({
+      TableName: table,
+      BillingMode: 'PAY_PER_REQUEST',
+      KeySchema: [
+        {AttributeName: 'state', KeyType: 'HASH'},
+        {AttributeName: '_sk', KeyType: 'RANGE'}
+      ],
+      AttributeDefinitions: [
+        {AttributeName: 'state', AttributeType: 'S'},
+        {AttributeName: '_sk', AttributeType: 'S'}
+      ]
+    })
+  );
+  try {
+    const adapter = new Adapter({client: ctx.docClient, table, keyFields: ['state', 'city'], structuralKey: '_sk', technicalPrefix: '_'});
+    const parent = {state: 'TX', capital: 'Austin'};
+    const renamed = item => ({...item, city: 'Big D'});
+    const list = () => {
+      const params = adapter.buildKey({state: 'TX'});
+      params.TableName = table;
+      return params;
+    };
+    await adapter.put(parent, {force: true});
+    await adapter.put({state: 'TX', city: 'Dallas', mass: 1}, {force: true});
+
+    const r = await adapter.editListByParams(list(), renamed, {allowKeyChange: true});
+    t.equal(r.processed, 1);
+    t.deepEqual(await adapter.getByKey({state: 'TX'}), parent, 'the parent stays');
+    t.equal(await adapter.getByKey({state: 'TX', city: 'Dallas'}), undefined, 'the source is gone');
+    t.deepEqual(await adapter.getByKey({state: 'TX', city: 'Big D'}), {state: 'TX', city: 'Big D', mass: 1});
+  } finally {
+    await ctx.client.send(new DeleteTableCommand({TableName: table}));
+  }
+});

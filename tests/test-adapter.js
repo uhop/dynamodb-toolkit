@@ -4729,3 +4729,45 @@ test('patchListByParams: stops at maxItems with a cursor', async t => {
   t.equal(r.processed, 2);
   t.ok(r.cursor);
 });
+
+// --- edit: conditions, and the move it can become ---
+
+const editClient = (row, sent) =>
+  makeMockClient(async ({constructor, input}) => {
+    sent.push(input);
+    if (constructor.name === 'GetCommand') return {Item: {...row}};
+    return constructor.name === 'ScanCommand' ? {Items: [{...row}], Count: 1} : {};
+  });
+
+const OWNED = {conditions: [{path: 'owner', op: '=', value: 'ann'}]};
+
+const checksOwner = ({ConditionExpression, ExpressionAttributeNames = {}, ExpressionAttributeValues = {}}) =>
+  / = /.test(ConditionExpression) && Object.values(ExpressionAttributeNames).includes('owner') && Object.values(ExpressionAttributeValues).includes('ann');
+
+test('edit: conditions reach the update, and the source of a move', async t => {
+  for (const declaration of [{}, {technicalPrefix: '_', versionField: '_v'}]) {
+    const sent = [];
+    const adapter = new Adapter({client: editClient({name: 'a', hp: 1, _v: 3}, sent), table: 'T', keyFields: ['name'], ...declaration});
+    await adapter.edit({name: 'a'}, item => ({...item, hp: 2}), OWNED);
+    await adapter.editListByParams({TableName: 'T'}, item => ({...item, hp: 2}), OWNED);
+    const updates = sent.filter(input => input.UpdateExpression);
+    t.equal(updates.length, 2);
+    t.ok(updates.every(checksOwner));
+
+    await adapter.edit({name: 'a'}, item => ({...item, name: 'b'}), {...OWNED, allowKeyChange: true});
+    const {Delete} = sent.at(-1).TransactItems.find(item => item.Delete);
+    t.deepEqual(Delete.Key, {name: 'a'});
+    t.ok(checksOwner(Delete));
+  }
+});
+
+test('editListByParams: a move takes the stored key of a composite row', async t => {
+  const sent = [];
+  const row = {state: 'TX', city: 'Dallas', _sk: 'TX|Dallas'};
+  const adapter = new Adapter({client: editClient(row, sent), table: 'T', keyFields: ['state', 'city'], structuralKey: '_sk', technicalPrefix: '_'});
+  const r = await adapter.editListByParams({TableName: 'T'}, item => ({...item, city: 'Big D'}), {allowKeyChange: true});
+  t.equal(r.processed, 1);
+  const stored = {state: 'TX', _sk: 'TX|Dallas'};
+  t.deepEqual(sent.find(input => input.Key).Key, stored, 'read');
+  t.deepEqual(sent.at(-1).TransactItems.find(item => item.Delete).Delete.Key, stored, 'deleted');
+});

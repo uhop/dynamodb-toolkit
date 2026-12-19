@@ -122,10 +122,10 @@ With an `eq` on the partition key (or a `KeyConditionExpression` already in `par
 - `post(item, {returnFailedItem?}?)` — create-only (`attribute_not_exists`). 409 on collision.
 - `put(item, {force?, conditions?, params?, returnFailedItem?}?)` — update-only unless `force`.
 - `patch(key, patch, {delete?, separator?, arrayOps?, conditions?, expectedVersion?, params?, returnFailedItem?}?)` — partial update; key fields auto-stripped from patch.
-- `edit(key, mapFn, {readFields?, conditions?, allowKeyChange?, params?, returnFailedItem?}?)` → revived new item or `undefined` — read → mapFn → shallow diff → UpdateItem. Throws `KeyFieldChanged` on key mutation unless `allowKeyChange`.
+- `edit(key, mapFn, {readFields?, conditions?, allowKeyChange?, params?, returnFailedItem?}?)` → revived new item or `undefined` — read → mapFn → shallow diff → UpdateItem. Throws `KeyFieldChanged` on key mutation unless `allowKeyChange`, which turns the edit into a `move`: it reads the whole item again and runs `mapFn` on it. `conditions` guard the item in both cases.
 - `delete(key, {conditions?, expectedVersion?, params?, returnFailedItem?}?)` — idempotent without conditions.
 - `clone(key, mapFn?, {force?, params?, reviveItems?}?)` → written item or `undefined`.
-- `move(key, mapFn?, options?)` → written item or `undefined` — clone + delete in one `TransactWriteItems`.
+- `move(key, mapFn?, {force?, conditions?, params?}?)` → written item or `undefined` — clone + delete in one `TransactWriteItems`. `conditions` guard the source.
 
 ### Writes — mass (resumable list-op variants return `MassOpResult`)
 - `putItems(items, options?)` → `{processed}`.

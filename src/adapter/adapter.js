@@ -1351,6 +1351,7 @@ export class Adapter {
     } else {
       p = this._checkExistence(p);
     }
+    if (options?.conditions) p = buildCondition(options.conditions, p);
     p = buildUpdate(setOps, {delete: removeOps}, p);
     if (this.versionField) {
       p = this._addVersionIncrement(p);
@@ -1383,8 +1384,8 @@ export class Adapter {
 
     if (diff.status === 'keyfield-changed') {
       if (!options?.allowKeyChange) throw new KeyFieldChanged(diff.changedKeyFields);
-      await this.move(key, () => diff.mapped, options);
-      return diff.mapped;
+      // `mapFn` again: `move` reads the whole row, as it is now.
+      return this.move(key, mapFn, options);
     }
 
     // status === 'update'
@@ -1427,8 +1428,10 @@ export class Adapter {
             continue;
           }
           try {
-            await this.move(key, () => diff.mapped, options);
-            ++processed;
+            // Raw: the key is the stored one, with no key fields to compose it from.
+            const moved = await this.move(new Raw(key), mapFn, options);
+            if (moved) ++processed;
+            else ++skipped;
           } catch (err) {
             failed.push({key, reason: classifyMassOpError(err), details: err?.message, sdkError: err});
           }
@@ -2282,7 +2285,11 @@ export class Adapter {
 
     const writeBatch = options?.force ? await this.makePut(cloned, {force: true, params: options?.params}) : await this.makePost(cloned);
     const writeChecks = await this.hooks.checkConsistency(writeBatch);
-    const deleteBatch = await this.makeDelete(key, {params: options?.params, expectedVersion: this._applyVersionToItem(item).observed});
+    const deleteBatch = await this.makeDelete(key, {
+      params: options?.params,
+      expectedVersion: this._applyVersionToItem(item).observed,
+      conditions: options?.conditions
+    });
     const deleteChecks = await this.hooks.checkConsistency(deleteBatch);
 
     await applyTransaction(this.client, writeChecks, writeBatch, deleteChecks, deleteBatch);
